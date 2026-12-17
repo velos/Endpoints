@@ -103,6 +103,7 @@ struct Lowering {
                 module.schemas.append(declaration)
             } catch { report(error, at: sourcePointer) }
         }
+        var selectedOperations = 0
         for (path, itemReference) in document.paths {
             let sourcePointer = "/paths/" + pointerPart(path.rawValue)
             do {
@@ -124,6 +125,7 @@ struct Lowering {
                     guard config.include.contains(where: matches),
                         !config.exclude.contains(where: matches)
                     else { continue }
+                    selectedOperations += 1
                     do {
                         module.endpoints.append(
                             try operation(
@@ -186,6 +188,13 @@ struct Lowering {
                 }
                 return false
             }
+        }
+        if !config.strict, module.endpoints.count < selectedOperations {
+            diagnostics.append(
+                source.diagnostic(
+                    "Generated \(module.endpoints.count) of \(selectedOperations) selected operations. "
+                        + "Review skipped operations before using this client.",
+                    "/paths", .warning))
         }
         module.schemas.sort { utf8Less($0.name, $1.name) }
         module.endpoints.sort { utf8Less($0.name, $1.name) }
