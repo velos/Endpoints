@@ -276,28 +276,18 @@ import FoundationNetworking
     }
 
     @Test func optionalHeadersOmitNilAndDescribePresentValues() throws {
-        // Optional header components bug; owned by claude/endpoints-runtime-fixes.
-        try withKnownIssue(
-            "Optional header components throw invalidHeader; claude/endpoints-runtime-fixes"
-        ) {
-            let omitted = try Operations.OptionalHeadersEndpoint().urlRequest()
-            #expect(omitted.value(forHTTPHeaderField: "X-Name") == nil)
-            let present = try Operations.OptionalHeadersEndpoint(
-                headerComponents: .init(
-                    xName: "name", xCount: 2, xScore: 1.5, xActive: true, xSmall: 3, xLarge: 4)
-            ).urlRequest()
-            #expect(present.value(forHTTPHeaderField: "X-Name") == "name")
-            #expect(present.value(forHTTPHeaderField: "X-Count") == "2")
-            #expect(present.value(forHTTPHeaderField: "X-Score") == "1.5")
-            #expect(present.value(forHTTPHeaderField: "X-Active") == "true")
-            #expect(present.value(forHTTPHeaderField: "X-Small") == "3")
-            #expect(present.value(forHTTPHeaderField: "X-Large") == "4")
-        } matching: { issue in
-            guard let error = issue.error as? EndpointError,
-                case .invalidHeader = error
-            else { return false }
-            return true
-        }
+        let omitted = try Operations.OptionalHeadersEndpoint().urlRequest()
+        #expect(omitted.value(forHTTPHeaderField: "X-Name") == nil)
+        let present = try Operations.OptionalHeadersEndpoint(
+            headerComponents: .init(
+                xName: "name", xCount: 2, xScore: 1.5, xActive: true, xSmall: 3, xLarge: 4)
+        ).urlRequest()
+        #expect(present.value(forHTTPHeaderField: "X-Name") == "name")
+        #expect(present.value(forHTTPHeaderField: "X-Count") == "2")
+        #expect(present.value(forHTTPHeaderField: "X-Score") == "1.5")
+        #expect(present.value(forHTTPHeaderField: "X-Active") == "true")
+        #expect(present.value(forHTTPHeaderField: "X-Small") == "3")
+        #expect(present.value(forHTTPHeaderField: "X-Large") == "4")
     }
 
     @Test func pathSpecialCharactersEncodeOnce() throws {
@@ -307,7 +297,6 @@ import FoundationNetworking
     }
 
     @Test func emptyBodyErrorUsesDefaultEmptyCodable() {
-        // EmptyCodable empty-body error bug; owned by claude/endpoints-runtime-fixes.
         let result = Operations.EmptyErrorEndpoint.definition.response(
             data: Data(), response: response(400), error: nil)
         let isTypedError: Bool
@@ -316,13 +305,6 @@ import FoundationNetworking
         } else {
             isTypedError = false
         }
-        withKnownIssue("EmptyCodable rejects empty error bodies; claude/endpoints-runtime-fixes") {
-            #expect(isTypedError)
-        } matching: { _ in
-            guard case .failure(.errorResponseParseError(_, let data, let error)) = result else {
-                return false
-            }
-            return data.isEmpty && error is DecodingError
-        }
+        #expect(isTypedError)
     }
 }

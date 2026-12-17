@@ -52,6 +52,10 @@ extension Definition {
         } else if (200..<300).contains(httpResponse.statusCode), let data = data {
             return .success((data, httpResponse))
         } else if let data = data {
+            if data.isEmpty, let empty = EmptyCodable() as? T.ErrorResponse {
+                return .failure(.errorResponse(httpResponse: httpResponse, response: empty))
+            }
+
             let decoded: T.ErrorResponse
             do {
                 decoded = try T.errorDecoder.decode(

@@ -12,6 +12,14 @@ import Foundation
 import FoundationNetworking
 #endif
 
+private protocol OptionalHeader {
+    var unwrappedHeader: Any? { get }
+}
+
+extension Optional: OptionalHeader {
+    fileprivate var unwrappedHeader: Any? { self.map { $0 as Any } }
+}
+
 extension Endpoint {
 
     /// Generates a `URLRequest` given the associated request value.
@@ -112,7 +120,13 @@ extension Endpoint {
 
             switch field.value {
             case .field(let valuePath):
-                value = headerComponents[keyPath: valuePath]
+                let component = headerComponents[keyPath: valuePath]
+                if let optional = component as? OptionalHeader {
+                    guard let unwrapped = optional.unwrappedHeader else { continue }
+                    value = unwrapped
+                } else {
+                    value = component
+                }
             case .fieldValue(let fieldValue):
                 value = fieldValue
             }
