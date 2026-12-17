@@ -31,6 +31,58 @@ import Testing
             stem: "Mapping", specPath: "Mapping.openapi.yaml")
     }
 
+    @Test func closedObjectWithNamedFields() {
+        let result = schemas("""
+            Item:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties: {name: {type: string}}
+            """)
+        #expect(!result.hasErrors)
+        #expect(result.files.contains { String(decoding: $0.bytes, as: UTF8.self).contains("var name: String") })
+    }
+
+    @Test func lenientModeNeverBuildsPartialRequiredInputs() {
+        for input in [
+            "parameters: [{name: owner, in: query, required: true, schema: {type: object}}]",
+            "parameters: [{name: token, in: header, required: true, schema: {type: array, items: {type: string}}}]",
+            "requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Entry'}}}}",
+        ] {
+            let spec = """
+                openapi: 3.1.0
+                info: {title: Example, version: '1'}
+                servers: [{url: 'https://example.org'}]
+                paths:
+                  /entries:
+                    post:
+                      operationId: createEntry
+                      \(input)
+                      responses: {'201': {description: Created}}
+                  /other:
+                    get:
+                      operationId: getOther
+                      responses: {'204': {description: Empty}}
+                components:
+                  schemas:
+                    Entry:
+                      type: object
+                      required: [id, metadata]
+                      properties:
+                        id: {type: string}
+                        metadata: {type: object, additionalProperties: {type: string}}
+                """
+            let result = Generator.generate(
+                spec: Data(spec.utf8), configuration: EndpointsConfiguration(strict: false),
+                stem: "Example", specPath: "Example.openapi.yaml")
+            #expect(!result.hasErrors)
+            let swift = result.files.map { String(decoding: $0.bytes, as: UTF8.self) }.joined()
+            #expect(swift.contains("struct GetOtherEndpoint"))
+            #expect(!swift.contains("struct CreateEntryEndpoint"), "Emitted incomplete input: \(input)")
+            #expect(!swift.contains("struct Entry:"))
+        }
+    }
+
     @Test func unsupportedSchemasRespectStrictMode() {
         for definition in [
             "Value: {allOf: [{type: string}, {type: string}]}",

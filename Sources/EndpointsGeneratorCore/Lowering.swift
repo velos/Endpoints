@@ -438,7 +438,7 @@ struct Lowering {
             return declaration
         }
         if case .object(_, let object) = schema.value {
-            if object.additionalProperties != nil {
+            if let additional = object.additionalProperties, additional != .a(false) {
                 throw unsupported("additionalProperties", pointer + "/additionalProperties")
             }
             if object.properties.isEmpty && source.node(at: pointer + "/properties") == nil {
@@ -474,6 +474,10 @@ struct Lowering {
                         target: .property(wire, in: typeID))
                     declaration.properties.append(loweredProperty)
                     declaration.nested += nested
+                } catch let error as Unsupported {
+                    // An omitted required field would make every encoded request incomplete.
+                    if property.required { throw error }
+                    report(error, at: sourcePointer)
                 } catch { report(error, at: sourcePointer) }
             }
             var nestedNames = NameAllocator(
@@ -676,9 +680,9 @@ struct Lowering {
                     result.headerParams.append(property)
                 }
             } catch let error as Unsupported {
-                // A missing path value makes the entire operation unusable.
+                // Never expose an operation that cannot supply a required input.
                 result.nested.removeSubrange(nestedStart...)
-                if parameter.location == .path { throw error }
+                if parameter.required || parameter.location == .path { throw error }
                 report(error, at: sourcePointer)
             }
         }
