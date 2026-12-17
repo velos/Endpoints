@@ -1,7 +1,7 @@
 #if OpenAPIGenerator
 extension Rendering {
     func statusUnion(_ declaration: TypeDecl, _ writer: inout CodeWriter) {
-        writer.line("\(access)enum \(declaration.name): Decodable, Hashable, Sendable {")
+        writer.line("\(typeAccess)enum \(declaration.name): Decodable, Hashable, Sendable {")
         writer.indent()
         for outcome in declaration.outcomes {
             docs(outcome.docs, &writer)

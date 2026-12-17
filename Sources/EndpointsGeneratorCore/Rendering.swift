@@ -5,6 +5,8 @@ struct Rendering {
     let module: Module
     let header: String
     var access: String { module.access.prefix }
+    var isolation: String { module.nonisolatedTypes ? "nonisolated " : "" }
+    var typeAccess: String { access + isolation }
     var namespace: String { module.namespace }
 
     private struct InitializerArgument {
@@ -63,7 +65,7 @@ struct Rendering {
     func server() -> Data {
         file { writer in
             docs([module.title], &writer)
-            writer.line("\(access)enum \(namespace) {")
+            writer.line("\(typeAccess)enum \(namespace) {")
             writer.indent()
             if let custom = module.server.customType {
                 writer.line("\(access)typealias Server = \(custom)")
@@ -72,7 +74,7 @@ struct Rendering {
                 if !module.server.typical {
                     writer.line()
                     writer.line(
-                        "\(access)enum Environment: String, Hashable, Sendable, CaseIterable {")
+                        "\(typeAccess)enum Environment: String, Hashable, Sendable, CaseIterable {")
                     writer.indent()
                     for environment in module.server.environments {
                         docs(environment.docs, &writer)
@@ -89,7 +91,7 @@ struct Rendering {
 
     private func serverDeclaration(_ writer: inout CodeWriter) {
         docs(module.server.securityDocs, &writer)
-        writer.line("\(access)struct Server: ServerDefinition {")
+        writer.line("\(typeAccess)struct Server: ServerDefinition {")
         writer.indent()
         let environments =
             module.server.typical ? "TypicalEnvironments" : namespace + ".Environment"
@@ -149,11 +151,15 @@ struct Rendering {
             writer.line("\(access)typealias \(declaration.name) = \(type.swift)")
         case .structure:
             structure(declaration, &writer)
+        case .union(let exclusive, let variants):
+            union(declaration, exclusive: exclusive, variants: variants, &writer)
+        case .booleanLiteral(let value):
+            booleanLiteral(declaration.name, value: value, &writer)
         case .statusUnion:
             statusUnion(declaration, &writer)
         case .closedEnum:
             writer.line(
-                "\(access)enum \(declaration.name): \(declaration.enumRawType.swift), Codable, Hashable, Sendable, CaseIterable {"
+                "\(typeAccess)enum \(declaration.name): \(declaration.enumRawType.swift), Codable, Hashable, Sendable, CaseIterable {"
             )
             writer.indent()
             for value in declaration.values {
@@ -167,7 +173,7 @@ struct Rendering {
             writer.line("}")
         case .openEnum:
             writer.line(
-                "\(access)struct \(declaration.name): RawRepresentable, Codable, Hashable, Sendable {"
+                "\(typeAccess)struct \(declaration.name): RawRepresentable, Codable, Hashable, Sendable {"
             )
             writer.indent()
             writer.line("\(access)let rawValue: \(declaration.enumRawType.swift)")
@@ -195,21 +201,28 @@ struct Rendering {
     }
 
     private func structure(_ declaration: TypeDecl, _ writer: inout CodeWriter) {
-        writer.line("\(access)struct \(declaration.name): Codable, Hashable, Sendable {")
+        writer.line("\(typeAccess)struct \(declaration.name): Codable, Hashable, Sendable {")
         writer.indent()
         properties(declaration.properties, &writer)
+        if let extra = declaration.additionalProperties {
+            writer.line("\(access)var additionalProperties: [String: \(extra.swift)]")
+        }
         for child in declaration.nested {
             writer.line()
             render(child, &writer)
         }
         writer.line()
-        let arguments = declaration.properties.map {
+        var arguments = declaration.properties.map {
             InitializerArgument(
                 name: $0.name, type: $0.type.swift,
                 defaultValue: $0.presence == .optional ? "nil" : nil, storageName: $0.storageName)
         }
+        if let extra = declaration.additionalProperties {
+            arguments.append(InitializerArgument(
+                name: "additionalProperties", type: "[String: \(extra.swift)]", defaultValue: "[:]"))
+        }
         initializer(arguments, &writer)
-        let customCoding = declaration.properties.contains {
+        let customCoding = declaration.additionalProperties != nil || declaration.properties.contains {
             $0.presence == .requiredNullable || $0.deprecated
         }
         if customCoding
@@ -230,12 +243,13 @@ struct Rendering {
             writer.outdent()
             writer.line("}")
         }
-        if customCoding { codable(declaration.properties, &writer) }
+        if customCoding { codable(declaration, &writer) }
         writer.outdent()
         writer.line("}")
     }
 
-    private func codable(_ properties: [Property], _ writer: inout CodeWriter) {
+    private func codable(_ declaration: TypeDecl, _ writer: inout CodeWriter) {
+        let properties = declaration.properties
         writer.line()
         writer.line("\(access)init(from decoder: any Decoder) throws {")
         writer.indent()
@@ -247,6 +261,16 @@ struct Rendering {
                 "self.\(property.storageName) = try container.\(method)(\(type.swift).self, forKey: .\(property.name))"
             )
         }
+        if let extra = declaration.additionalProperties {
+            writer.line("let extras = try decoder.container(keyedBy: \(namespace).JSONCoding.Key.self)")
+            writer.line("self.additionalProperties = [:]")
+            writer.line("for key in extras.allKeys where CodingKeys(rawValue: key.stringValue) == nil {")
+            writer.indent()
+            writer.line("let value = try extras.decode(\(extra.swift).self, forKey: key)")
+            writer.line("self.additionalProperties.updateValue(value, forKey: key.stringValue)")
+            writer.outdent()
+            writer.line("}")
+        }
         writer.outdent()
         writer.line("}")
         writer.line()
@@ -257,6 +281,14 @@ struct Rendering {
             let method = property.presence == .optional ? "encodeIfPresent" : "encode"
             writer.line(
                 "try container.\(method)(\(property.storageName), forKey: .\(property.name))")
+        }
+        if declaration.additionalProperties != nil {
+            writer.line("var extras = encoder.container(keyedBy: \(namespace).JSONCoding.Key.self)")
+            writer.line("for (key, value) in self.additionalProperties where CodingKeys(rawValue: key) == nil {")
+            writer.indent()
+            writer.line("try extras.encode(value, forKey: .init(stringValue: key))")
+            writer.outdent()
+            writer.line("}")
         }
         writer.outdent()
         writer.line("}")
@@ -339,7 +371,7 @@ struct Rendering {
     private func render(_ endpoint: EndpointDecl, _ writer: inout CodeWriter) {
         docs(endpoint.docs, &writer)
         if endpoint.deprecated { writer.line("@available(*, deprecated)") }
-        writer.line("\(access)struct \(endpoint.name): Endpoint {")
+        writer.line("\(typeAccess)struct \(endpoint.name): Endpoint {")
         writer.indent()
         writer.line("\(access)typealias Server = \(namespace).Server")
         let base = namespace + "." + endpoint.name + "."
@@ -369,7 +401,7 @@ struct Rendering {
         ].filter { !$0.properties.isEmpty }
         for group in groups {
             writer.line()
-            writer.line("\(access)struct \(group.typeName): Sendable {")
+            writer.line("\(typeAccess)struct \(group.typeName): Sendable {")
             writer.indent()
             properties(group.properties, &writer, storageAccess: "fileprivate")
             writer.line()
@@ -504,15 +536,30 @@ struct Rendering {
                 writer.line(
                     "/// A path assembled from literal text and individually encoded parameter values."
                 )
-                writer.line("struct EncodedPath: PathRepresentable {")
+                writer.line("\(isolation)struct EncodedPath: PathRepresentable {")
                 writer.indent()
                 writer.line("let pathSafe: String")
                 writer.outdent()
                 writer.line("}")
                 writer.line()
             }
-            writer.line("enum JSONCoding {")
+            if module.usesJSONValue {
+                jsonValue(&writer)
+                writer.line()
+            }
+            writer.line("\(isolation)enum JSONCoding {")
             writer.indent()
+            if module.usesOpenRecords {
+                writer.line("""
+                    struct Key: CodingKey {
+                        let stringValue: String
+                        var intValue: Int? { nil }
+                        init(stringValue: String) { self.stringValue = stringValue }
+                        init?(intValue: Int) { return nil }
+                    }
+                    """)
+                writer.line()
+            }
             writer.line("static func makeDecoder(")
             writer.indent()
             writer.line(

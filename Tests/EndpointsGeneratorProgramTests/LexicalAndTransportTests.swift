@@ -214,7 +214,15 @@ import Testing
             enumCaseNamingStrategy: .custom { $0.verbatim }, acronyms: ["ID"],
             renames: [
                 .type(.inline(.items(of: "Pet"))): "Item", .enumCase("a\r\n", in: "Pet"): "value",
-            ])
+                .type(.inline(.variant(index: 0, of: "Pet"))): "First",
+                .type(.inline(.additionalProperties(of: "Pet"))): "Extra",
+            ],
+            excludedHeaders: ["X-Proxy"],
+            schemaOverrides: [
+                .inline(.property("owner", in: "Pet")): .omit,
+                .inline(.body("addPet")): .swiftType("App.SignedPet"),
+            ],
+            errorResponseType: "App.Problem", nonisolatedTypes: true)
         let (value, diagnostics) = Configuration.load(
             Data(_EndpointsConfigTransport.dump(settings).utf8), path: "transport", allowCustom: true)
         #expect(diagnostics.isEmpty)
@@ -223,6 +231,9 @@ import Testing
                 && !value.strict)
         #expect(value.environments.first?.url == "https://example.com")
         #expect(value.settings.renames == settings.renames)
+        #expect(value.settings.excludedHeaders == settings.excludedHeaders)
+        #expect(value.settings.schemaOverrides == settings.schemaOverrides)
+        #expect(value.settings.errorResponseType == "App.Problem" && value.settings.nonisolatedTypes)
         #expect(value.settings.enumCaseNamingStrategy.kind == .custom)
     }
 }

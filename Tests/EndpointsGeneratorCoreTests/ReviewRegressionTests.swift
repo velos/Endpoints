@@ -129,7 +129,7 @@ import Testing
                   description: OK
                   content:
                     application/json:
-                      schema: {type: object, additionalProperties: {type: string}}
+                      schema: {type: object, additionalProperties: {allOf: [{type: string}]}}
             """
         let result = Generator.generate(
             spec: Data(spec.utf8), stem: "References", specPath: "References.openapi.yaml")
@@ -140,7 +140,7 @@ import Testing
         )
         #expect(result.diagnostics.first?.line == 22)
         let supported = spec.replacingOccurrences(
-            of: "additionalProperties: {type: string}", with: "properties: {}")
+            of: "additionalProperties: {allOf: [{type: string}]}", with: "properties: {}")
         let empty = Generator.generate(
             spec: Data(supported.utf8), stem: "References", specPath: "References.openapi.yaml")
         #expect(!empty.hasErrors && empty.files.count == 4)
@@ -191,7 +191,7 @@ import Testing
     @Test func dependentRemovalUsesTheDeclarationPointer() {
         let result = MappingTests().schemas(
             """
-            Bad: {type: object, additionalProperties: {type: string}}
+            Bad: {type: object, additionalProperties: {allOf: [{type: string}]}}
             Dependent: {type: array, items: {$ref: '#/components/schemas/Bad'}}
             """, strict: false)
         #expect(!result.hasErrors)

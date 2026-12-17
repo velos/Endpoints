@@ -17,6 +17,8 @@ extension HTTPMethod {
 
 indirect enum TypeRef: Equatable {
     case string, int, int32, int64, double, bool, date, data, uuid, url, void
+    case json
+    case dictionary(TypeRef)
     case array(TypeRef)
     case optional(TypeRef)
     case named(String)
@@ -34,6 +36,8 @@ indirect enum TypeRef: Equatable {
         case .uuid: return "UUID"
         case .url: return "URL"
         case .void: return "Void"
+        case .json: return "JSONValue"
+        case .dictionary(let value): return "[String: \(value.swift)]"
         case .array(let item): return "[\(item.swift)]"
         case .optional(let item): return item.swift + "?"
         case .named(let path): return path
@@ -97,12 +101,26 @@ struct TypeDecl {
     enum Kind {
         case structure, openEnum, closedEnum, statusUnion
         case alias(TypeRef)
+        case union(exclusive: Bool, variants: [TypeRef?])
+        case booleanLiteral(Bool)
     }
     var name: String
     var kind: Kind
     var pointer = ""
     var namingTarget: NameTarget? = nil
     var properties: [Property] = []
+    var additionalProperties: TypeRef?
+
+    var dependencies: [TypeRef] {
+        var types = properties.map(\.type) + outcomes.compactMap(\.payload)
+        if let additionalProperties { types.append(additionalProperties) }
+        switch kind {
+        case .alias(let type): types.append(type)
+        case .union(_, let variants): types += variants.compactMap { $0 }
+        default: break
+        }
+        return types
+    }
     var enumRawType: TypeRef = .string
     var values: [EnumValue] = []
     var outcomes: [StatusOutcome] = []
@@ -170,9 +188,12 @@ struct Module {
     var access: AccessLevel
     var title: String
     var server: ServerDecl
+    var nonisolatedTypes = false
     var schemas: [TypeDecl] = []
     var endpoints: [EndpointDecl] = []
     var usesDate = false
+    var usesJSONValue = false
+    var usesOpenRecords = false
     var parameterConformances: [ParameterConformance] = []
 
     /// Resolve Date use through aliases and nested declarations once per named
@@ -190,24 +211,33 @@ struct Module {
                 collect(declaration, parent: namespace + "." + endpoint.name)
             }
         }
+        func containsJSON(_ type: TypeRef) -> Bool {
+            switch type {
+            case .json: return true
+            case .array(let element), .optional(let element), .dictionary(let element):
+                return containsJSON(element)
+            default: return false
+            }
+        }
+        usesOpenRecords = declarations.values.contains { $0.additionalProperties != nil }
+        usesJSONValue = declarations.values.contains {
+            if case .union(false, _) = $0.kind { return true }
+            return $0.dependencies.contains(where: containsJSON)
+        } || endpoints.contains {
+            [$0.body, $0.response, $0.errorResponse].compactMap { $0 }.contains(where: containsJSON)
+        }
         var memo: [String: Bool] = [:]
         func involvesDate(_ type: TypeRef) -> Bool {
             switch type {
             case .date: return true
-            case .array(let element), .optional(let element): return involvesDate(element)
+            case .array(let element), .optional(let element), .dictionary(let element):
+                return involvesDate(element)
             case .named(let name):
                 if let result = memo[name] { return result }
                 // Cycles are rejected before this phase; this sentinel is defensive.
                 memo[name] = false
                 guard let declaration = declarations[name] else { return false }
-                let result: Bool
-                if case .alias(let aliased) = declaration.kind {
-                    result = involvesDate(aliased)
-                } else {
-                    result =
-                        declaration.properties.contains { involvesDate($0.type) }
-                        || declaration.outcomes.contains { $0.payload.map(involvesDate) ?? false }
-                }
+                let result = declaration.dependencies.contains(where: involvesDate)
                 memo[name] = result
                 return result
             default: return false

@@ -439,6 +439,10 @@ let petstoreConfiguration = EndpointsConfiguration { configuration in
 | `accessLevel` | `.internal` | The access level of generated declarations: `.internal`, `.package`, or `.public`. |
 | `server` | `.fromSpec` | Where the server comes from. See below. |
 | `operations` | `.all` | Which operations to generate. See below. |
+| `excludedHeaders` | `[]` | Omit these HTTP header parameters on every operation, matching ASCII case-insensitively. |
+| `schemaOverrides` | `[:]` | Map wire identities to existing Swift types or explicitly leave out properties. |
+| `errorResponseType` | `nil` | Use one application error type across operations in place of generated error outcomes. |
+| `nonisolatedTypes` | `false` | Emit `nonisolated` type declarations for Swift 6.2+ clients with default main actor isolation. |
 | `enums` | `.extensible` | `.closed` generates Swift enums that fail to decode unknown values. |
 | `strict` | `true` | When `false`, unsupported constructs are warnings and are skipped. See <doc:Generating#Unsupported-constructs>. |
 
@@ -636,7 +640,7 @@ Errors and warnings appear in the build log and, in Xcode, in the issue navigato
 
 ```
 Petstore.openapi.yaml:61:5: error: Reserved name 'Date' for 'Date'; use renames: [.type("Date"): "NewName"] [#/components/schemas/Date]
-Petstore.openapi.yaml:28:5: error: Unsupported: oneOf/anyOf schemas [#/components/schemas/Shape]
+Petstore.openapi.yaml:28:5: error: Unsupported: allOf schemas [#/components/schemas/Shape]
 ```
 
 A problem in the configuration file points to the line in that file. Compiler errors in it are reported as the compiler wrote them:
@@ -657,16 +661,47 @@ SwiftPM skips the generate step when the specification and configuration haven't
 
 The generator hasn't yet been verified with Xcode Cloud, custom toolchains, or cross-compilation.
 
+### Using a contract directly
+
+Keep the original specification as the input and put client-specific decisions in the Swift configuration. For example, a gateway can supply one header and a signed request wrapper can supply a required account field.
+
+```swift
+// endpoints-configuration-version: 1
+import EndpointsGeneratorConfig
+
+let clientConfiguration = EndpointsConfiguration(
+    excludedHeaders: ["X-Gateway-Identity"],
+    schemaOverrides: [
+        "Currency": .swiftType("App.Currency"),
+        .inline(.property("account", in: "Entry")): .providedExternally,
+        .inline(.property("debug", in: "Entry")): .omit,
+        .inline(.body("createEntry")): .swiftType("SignedEntry"),
+    ],
+    errorResponseType: "ServiceProblem",
+    nonisolatedTypes: true)
+```
+
+Use original component names and operation IDs, even after a Swift rename. For operations without IDs use `.route(method:path:)`. Provide Swift types visible to the generated files with the conformances required at the use site. For a generic wrapper, declare a type alias such as `typealias SignedEntry = SignedBody<Client.Entry>` in the app. The wrapper must actually encode the account field. Generation checks the presence and required status of projected properties. It cannot verify an external encoder's behavior.
+
+`.omit` accepts optional properties and `.providedExternally` accepts required properties. Neither can remove a property from a record that preserves additional keys. Unused schema overrides fail generation. The shared error override replaces status-specific error decoding for every operation. Header exclusions leave query and path parameters untouched.
+
+### Composed schemas and dictionaries
+
+The generator emits untagged `Codable` enums for `oneOf` and `anyOf`. Cases follow schema order starting at `option1`. Decoding `oneOf` requires exactly one decodable alternative. For `anyOf`, multiple matches retain the full JSON value in `.multiple`. This uses Swift decoding behavior and does not evaluate every JSON Schema constraint. A pair of one type and `null` uses optionality where applicable. Optional nullable query and header parameters omit nil values.
+
+Typed `additionalProperties` produce dictionaries. Objects with both declared and additional properties expose the extra keys in `additionalProperties` and encode them alongside the named properties. The named fields take precedence. Free-form objects use `[String: JSONValue]` and unconstrained values use `JSONValue`. Boolean constants use a wrapper that validates the expected literal on decode.
+
+Use `.inline(.variant(index: 0, of: "Problem"))` to name the first inline alternative and `.inline(.additionalProperties(of: "Labels"))` to name an inline dictionary value type.
+
 ### Unsupported constructs
 
 A construct the generator doesn't support yet is reported as "Unsupported". By default that's an error. With `strict: false`, it's a warning, and the generator skips the construct, which is a property, a parameter, or an operation, along with anything that depends on it.
 
 The generator doesn't support these yet:
 
-- `oneOf`, `anyOf`, and `allOf`. The exception is a `oneOf` or `anyOf` of one type and `null`, which becomes an optional.
+- `allOf` schemas.
 - Recursive schemas, including recursion through arrays.
-- `additionalProperties`, and objects without `properties`.
-- Enums whose values aren't strings or integers.
+- Enums whose values aren't strings or integers, except a single Boolean literal.
 - Request bodies other than a required JSON body, including form, multipart, and binary bodies.
 - Cookie parameters, `querystring` parameters, and parameters that use `content`.
 - Object parameters, and query arrays that aren't exploded `form` style.

@@ -24,7 +24,7 @@ import Testing
                       content: {application/json: {schema: {$ref: '#/components/schemas/Map'}}}
             components:
               schemas:
-                Map: {type: object, additionalProperties: {type: string}}
+                Map: {type: object, additionalProperties: {allOf: [{type: string}]}}
             """
         func summaries(_ pattern: String) -> [String] {
             let result = Generator.generate(

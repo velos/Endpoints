@@ -49,7 +49,7 @@ public enum Generator {
             stem: stem, specPath: specPath)
     }
 
-    /// Collect once without names, evaluate once, filter the inventory, and lower once.
+    /// Evaluate the Swift configuration once against the full set of wire identities.
     package static func generate(
         spec: Data, swiftConfiguration: Data, stem: String, specPath: String,
         configurationPath: String,

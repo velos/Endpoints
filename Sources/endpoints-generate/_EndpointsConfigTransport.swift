@@ -84,6 +84,8 @@ enum _EndpointsConfigTransport {
             switch origin {
             case .property(let name, let owner): return ["property", name] + type(owner)
             case .items(let owner): return ["items"] + type(owner)
+            case .variant(let index, let owner): return ["variant", String(index)] + type(owner)
+            case .additionalProperties(let owner): return ["additionalProperties"] + type(owner)
             case .parameter(let name, let location, let id):
                 return ["parameter", name, location.rawValue] + operation(id)
             case .body(let id): return ["body"] + operation(id)
@@ -141,6 +143,13 @@ enum _EndpointsConfigTransport {
             case "component": return .component(try next())
             case "property": return .inline(.property(try next(), in: try type(depth: depth + 1)))
             case "items": return .inline(.items(of: try type(depth: depth + 1)))
+            case "variant":
+                guard let index = Int(try next()), index >= 0 else {
+                    throw Failure(message: "invalid variant index")
+                }
+                return .inline(.variant(index: index, of: try type(depth: depth + 1)))
+            case "additionalProperties":
+                return .inline(.additionalProperties(of: try type(depth: depth + 1)))
             case "parameter":
                 return .inline(.parameter(try next(), in: try location(), of: try operation()))
             case "body": return .inline(.body(try operation()))
@@ -261,6 +270,10 @@ enum _EndpointsConfigTransport {
             case .property(let name, let owner):
                 return "{\"property\":" + quote(name) + ",\"in\":" + typeJSON(owner) + "}"
             case .items(let owner): return "{\"items\":" + typeJSON(owner) + "}"
+            case .variant(let index, let owner):
+                return "{\"variant\":" + String(index) + ",\"of\":" + typeJSON(owner) + "}"
+            case .additionalProperties(let owner):
+                return "{\"additionalProperties\":" + typeJSON(owner) + "}"
             case .parameter(let name, let location, let id):
                 return "{\"parameter\":" + quote(name) + ",\"location\":" + quote(location.rawValue)
                     + ",\"operation\":" + operationJSON(id) + "}"
@@ -297,6 +310,19 @@ enum _EndpointsConfigTransport {
             "\"enums\":" + quote(c.enums == .closed ? "closed" : "open"),
             "\"acronyms\":" + array(c.acronyms),
         ]
+        fields.append("\"excludedHeaders\":" + array(c.excludedHeaders))
+        fields.append("\"nonisolatedTypes\":" + String(c.nonisolatedTypes))
+        if let name = c.errorResponseType { fields.append("\"errorResponseType\":" + quote(name)) }
+        let overrides = c.schemaOverrides.map { id, override in
+            let value: String
+            switch override {
+            case .omit: value = "\"omit\":true"
+            case .providedExternally: value = "\"providedExternally\":true"
+            case .swiftType(let name): value = "\"swiftType\":" + quote(name)
+            }
+            return "{\"type\":" + typeJSON(id) + "," + value + "}"
+        }.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        fields.append("\"schemaOverrides\":[" + overrides.joined(separator: ",") + "]")
         if let namespace = c.namespace { fields.append("\"namespace\":" + quote(namespace)) }
         switch c.server {
         case .fromSpec: break

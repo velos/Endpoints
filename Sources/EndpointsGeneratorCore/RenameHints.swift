@@ -18,6 +18,10 @@ func typeSwift(_ type: TypeID) -> String {
         case .property(let name, let owner):
             value = ".property(\(swiftLiteral(name)), in: \(typeSwift(owner)))"
         case .items(let owner): value = ".items(of: \(typeSwift(owner)))"
+        case .variant(let index, let owner):
+            value = ".variant(index: \(index), of: \(typeSwift(owner)))"
+        case .additionalProperties(let owner):
+            value = ".additionalProperties(of: \(typeSwift(owner)))"
         case .parameter(let name, let location, let operation):
             value =
                 ".parameter(\(swiftLiteral(name)), in: .\(location.rawValue), of: \(operationSwift(operation)))"

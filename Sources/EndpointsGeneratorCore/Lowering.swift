@@ -22,6 +22,13 @@ struct Lowering {
     }
     var componentNames: [ComponentName] = []
     var componentGraph: ComponentGraph?
+    var usedOverrides: Set<TypeID> = []
+
+    mutating func schemaOverride(_ id: TypeID) -> SchemaOverride? {
+        guard let override = config.settings.schemaOverrides[id] else { return nil }
+        usedOverrides.insert(id)
+        return override
+    }
     var lookup: ComponentLookup { ComponentLookup(components: document.components) }
 
     mutating func report(_ error: Error, at pointer: String) {
@@ -67,6 +74,7 @@ struct Lowering {
         var module = Module(
             namespace: namespace, access: config.accessLevel,
             title: "\(document.info.title) (\(document.info.version))", server: server)
+        module.nonisolatedTypes = config.settings.nonisolatedTypes
         for (key, _) in document.components.schemas {
             let original = key.rawValue
             let sourcePointer = "/components/schemas/" + pointerPart(original)
@@ -146,7 +154,7 @@ struct Lowering {
             let endpointNames = module.endpoints.map { namespace + "." + $0.name }
             func missing(_ type: TypeRef) -> Bool {
                 switch type {
-                case .array(let propertyType), .optional(let propertyType):
+                case .array(let propertyType), .optional(let propertyType), .dictionary(let propertyType):
                     return missing(propertyType)
                 case .named(let typeName):
                     guard typeName.hasPrefix(namespace + ".") else { return false }
@@ -157,11 +165,7 @@ struct Lowering {
                 }
             }
             func invalid(_ declaration: TypeDecl) -> Bool {
-                if case .alias(let propertyType) = declaration.kind, missing(propertyType) {
-                    return true
-                }
-                return declaration.outcomes.contains { $0.payload.map(missing) ?? false }
-                    || declaration.properties.contains { missing($0.type) }
+                return declaration.dependencies.contains(where: missing)
                     || declaration.nested.contains(where: invalid)
             }
             module.schemas.removeAll { declaration in
@@ -198,6 +202,10 @@ struct Lowering {
         }
         module.schemas.sort { utf8Less($0.name, $1.name) }
         module.endpoints.sort { utf8Less($0.name, $1.name) }
+        for id in config.settings.schemaOverrides.keys where !usedOverrides.contains(id) {
+            diagnostics.append(configSource.diagnostic(
+                "Unused schema override for \(typeSwift(id))", "/schemaOverrides"))
+        }
         module.resolveDateUsage()
         return module
     }
@@ -316,11 +324,8 @@ struct Lowering {
         pointer: String,
         nested: inout [TypeDecl]
     ) throws -> TypeRef {
+        if case .swiftType(let name) = schemaOverride(typeID) { return .named(name) }
         if let values = schema.allowedValues, !values.isEmpty {
-            switch schema.value {
-            case .string, .integer: break
-            default: throw unsupported("only string and integer enums are supported", pointer)
-            }
             let name = try resolutions.name(.type(typeID))
             nested.append(
                 try declaration(
@@ -346,6 +351,7 @@ struct Lowering {
             }
         case .number: return .double
         case .boolean: return .bool
+        case .fragment: return .json
         case .array(_, let array):
             guard let items = array.items, array.prefixItems == nil else {
                 throw unsupported("arrays require one items schema", pointer)
@@ -355,7 +361,14 @@ struct Lowering {
                 typeID: .inline(.items(of: typeID)),
                 pointer: pointer + "/items", nested: &nested)
             return .array(nullable(items) ? .optional(item) : item)
-        case .object:
+        case .object(_, let object):
+            if object.properties.isEmpty {
+                if let additional = try additionalValue(
+                    schema, path: path, typeID: typeID, pointer: pointer, nested: &nested)
+                {
+                    return .dictionary(additional)
+                }
+            }
             let name = try resolutions.name(.type(typeID))
             nested.append(
                 try declaration(
@@ -376,17 +389,17 @@ struct Lowering {
                 throw unsupported("recursive schema '\(original)'", pointer)
             }
             return .named(namespace + "." + name)
-        case .one(let members, _), .any(let members, _):
-            let nonNull = members.filter {
-                if case .null = $0.value { return false }
-                return true
-            }
-            if members.count == 2, nonNull.count == 1 {
+        case .one, .any:
+            if let wrapped = nullableMember(schema) {
                 return try type(
-                    nonNull[0], path: path, typeID: typeID,
+                    wrapped, path: path, typeID: typeID,
                     pointer: pointer, nested: &nested)
             }
-            throw unsupported("oneOf/anyOf schemas", pointer)
+            let name = try resolutions.name(.type(typeID))
+            nested.append(
+                try declaration(
+                    schema, name: name, path: path + "." + name, typeID: typeID, pointer: pointer))
+            return .named(path + "." + name)
         case .all: throw unsupported("allOf schemas", pointer)
         default: throw unsupported("schema kind requires a later generator phase", pointer)
         }
@@ -400,7 +413,20 @@ struct Lowering {
             name: name, kind: .structure, pointer: pointer, namingTarget: .type(typeID),
             docs: docs(schema),
             deprecated: schema.deprecated)
+        if case .swiftType(let external) = schemaOverride(typeID) {
+            guard name != external else {
+                throw NameError("Qualify '\(name)' to avoid a recursive typealias")
+            }
+            declaration.kind = .alias(.named(external))
+            return declaration
+        }
         if let allowed = schema.allowedValues, !allowed.isEmpty {
+            if case .boolean = schema.value, allowed.count == 1,
+                let literal = allowed[0].value as? Bool
+            {
+                declaration.kind = .booleanLiteral(literal)
+                return declaration
+            }
             switch schema.value {
             case .string, .integer: break
             default: throw unsupported("only string and integer enums are supported", pointer)
@@ -446,18 +472,59 @@ struct Lowering {
             }
             return declaration
         }
+        switch schema.value {
+        case .one(let members, _), .any(let members, _):
+            if let wrapped = nullableMember(schema) {
+                return try self.declaration(
+                    wrapped, name: name, path: path, typeID: typeID, pointer: pointer)
+            }
+            let exclusive: Bool
+            if case .one = schema.value { exclusive = true } else { exclusive = false }
+            let keyword = exclusive ? "oneOf" : "anyOf"
+            guard !members.isEmpty else { throw unsupported("empty " + keyword, pointer) }
+            var variants: [TypeRef?] = []
+            for (index, member) in members.enumerated() {
+                if case .null = member.value {
+                    variants.append(nil)
+                    continue
+                }
+                let variant = try type(
+                    member, path: path, typeID: .inline(.variant(index: index, of: typeID)),
+                    pointer: pointer + "/\(keyword)/\(index)", nested: &declaration.nested)
+                variants.append(variant)
+            }
+            declaration.kind = .union(exclusive: exclusive, variants: variants)
+            try validateNestedNames(&declaration, typeID: typeID)
+            return declaration
+        default: break
+        }
         if case .object(_, let object) = schema.value {
-            if let additional = object.additionalProperties, additional != .a(false) {
-                throw unsupported("additionalProperties", pointer + "/additionalProperties")
+            let parent = path.split(separator: ".").dropLast().joined(separator: ".")
+            declaration.additionalProperties = try additionalValue(
+                schema, path: object.properties.isEmpty ? parent : path, typeID: typeID,
+                pointer: pointer, nested: &declaration.nested)
+            if object.properties.isEmpty, let additional = declaration.additionalProperties {
+                declaration.kind = .alias(.dictionary(additional))
+                declaration.additionalProperties = nil
+                return declaration
             }
-            if object.properties.isEmpty && source.node(at: pointer + "/properties") == nil {
-                throw unsupported("free-form object schemas", pointer)
-            }
+            let reserved = declaration.additionalProperties == nil
+                ? Naming.structReserved : Naming.structReserved.union(["additionalProperties"])
             var allocator = NameAllocator(
-                reserved: Naming.structReserved,
+                reserved: reserved,
                 candidates: resolutions.allocations(
                     in: allocationScope(.property("", in: typeID))))
             for (wire, property) in object.properties {
+                let override = schemaOverride(.inline(.property(wire, in: typeID)))
+                if override == .omit || override == .providedExternally {
+                    guard property.required == (override == .providedExternally) else {
+                        throw NameError("Review override for '\(wire)' because its required status differs")
+                    }
+                    guard declaration.additionalProperties == nil else {
+                        throw NameError("Cannot omit '\(wire)' from an open record that retains unknown keys")
+                    }
+                    continue
+                }
                 let sourcePointer = pointer + "/properties/" + pointerPart(wire)
                 do {
                     let member = try resolutions.name(.property(wire, in: typeID))
@@ -489,23 +556,7 @@ struct Lowering {
                     report(error, at: sourcePointer)
                 } catch { report(error, at: sourcePointer) }
             }
-            var nestedNames = NameAllocator(
-                reserved: Naming.namespaceReserved.union(Naming.structReserved).union([
-                    namespace
-                ]),
-                candidates: declaration.nested.map {
-                    NameAllocation(
-                        name: $0.name, original: targetSwift($0.namingTarget ?? .type(typeID)),
-                        hint: renameHint($0.namingTarget ?? .type(typeID)),
-                        target: $0.namingTarget ?? .type(typeID), pointer: $0.pointer)
-                })
-            for nested in declaration.nested {
-                try nestedNames.claim(
-                    nested.name, original: nested.name,
-                    hint: renameHint(nested.namingTarget ?? .type(typeID)),
-                    target: nested.namingTarget ?? .type(typeID))
-            }
-            declaration.nested.sort { utf8Less($0.name, $1.name) }
+            try validateNestedNames(&declaration, typeID: typeID)
             return declaration
         }
         var nested: [TypeDecl] = []
@@ -516,6 +567,60 @@ struct Lowering {
                 typeID: typeID, pointer: pointer, nested: &nested))
         declaration.nested = nested
         return declaration
+    }
+
+    private func validateNestedNames(_ declaration: inout TypeDecl, typeID: TypeID) throws {
+        var nestedNames = NameAllocator(
+            reserved: Naming.namespaceReserved.union(Naming.structReserved).union([
+                namespace
+            ]),
+            candidates: declaration.nested.map {
+                NameAllocation(
+                    name: $0.name, original: targetSwift($0.namingTarget ?? .type(typeID)),
+                    hint: renameHint($0.namingTarget ?? .type(typeID)),
+                    target: $0.namingTarget ?? .type(typeID), pointer: $0.pointer)
+            })
+        for nested in declaration.nested {
+            try nestedNames.claim(
+                nested.name, original: nested.name,
+                hint: renameHint(nested.namingTarget ?? .type(typeID)),
+                target: nested.namingTarget ?? .type(typeID))
+        }
+        declaration.nested.sort { utf8Less($0.name, $1.name) }
+    }
+
+    private func nullableMember(_ schema: JSONSchema) -> JSONSchema? {
+        switch schema.value {
+        case .one(let members, _), .any(let members, _):
+            guard members.count == 2 else { return nil }
+            let values = members.filter {
+                if case .null = $0.value { return false }
+                return true
+            }
+            return values.count == 1 ? values[0] : nil
+        default: return nil
+        }
+    }
+
+    private mutating func additionalValue(
+        _ schema: JSONSchema, path: String, typeID: TypeID, pointer: String,
+        nested: inout [TypeDecl]
+    ) throws -> TypeRef? {
+        guard case .object(_, let object) = schema.value else { return nil }
+        switch object.additionalProperties {
+        case .a(false): return nil
+        case .a(true): return .json
+        case .b(let value):
+            let type = try type(
+                value, path: path, typeID: .inline(.additionalProperties(of: typeID)),
+                pointer: pointer + "/additionalProperties", nested: &nested)
+            return nullable(value) ? .optional(type) : type
+        case nil:
+            if object.properties.isEmpty && source.node(at: pointer + "/properties") == nil {
+                return .json
+            }
+            return nil
+        }
     }
 
     mutating func operation(
@@ -570,6 +675,7 @@ struct Lowering {
                 in: allocationScope(.parameter("", in: .header, of: operationID))))
         for located in parameters {
             let parameter = located.value
+            if parameter.location == .header && config.excludesHeader(parameter.name) { continue }
             let sourcePointer = located.pointer
             let nestedStart = result.nested.count
             do {
@@ -581,11 +687,19 @@ struct Lowering {
                 }
                 let locatedSchema = try lookup.resolve(
                     context.schema, at: sourcePointer + "/schema")
-                let schema = try lookup.schema(locatedSchema.value)
+                let original = try lookup.schema(locatedSchema.value)
+                let schema: JSONSchema
                 let parameterSchema: JSONSchema
-                switch context.schema {
-                case .a(let reference): parameterSchema = .reference(reference.jsonReference)
-                case .b(let schema): parameterSchema = schema
+                if !parameter.required, location != .path, let wrapped = nullableMember(original) {
+                    // Swift nil omits an optional parameter. Required nulls have no wire spelling.
+                    schema = try lookup.schema(wrapped)
+                    parameterSchema = wrapped
+                } else {
+                    schema = original
+                    switch context.schema {
+                    case .a(let reference): parameterSchema = .reference(reference.jsonReference)
+                    case .b(let schema): parameterSchema = schema
+                    }
                 }
                 let propertyType = try parameterType(
                     parameterSchema, path: operationPath,
@@ -737,17 +851,21 @@ struct Lowering {
             nested: &result.nested)
         result.response = responseType(
             result.responseOutcomes, name: "Response", path: operationPath)
-        result.errorOutcomes = try responseOutcomes(
-            errors,
-            name: "ErrorResponse", method: method,
-            path: operationPath, operationID: operationID,
-            pointer: pointer + "/responses",
-            nested: &result.nested)
-        if !result.errorOutcomes.isEmpty {
-            result.errorResponse =
-                result.errorOutcomes.count == 1 && result.errorOutcomes[0].payload == nil
-                ? nil
-                : responseType(result.errorOutcomes, name: "ErrorResponse", path: operationPath)
+        if let sharedError = config.settings.errorResponseType {
+            result.errorResponse = .named(sharedError)
+        } else {
+            result.errorOutcomes = try responseOutcomes(
+                errors,
+                name: "ErrorResponse", method: method,
+                path: operationPath, operationID: operationID,
+                pointer: pointer + "/responses",
+                nested: &result.nested)
+            if !result.errorOutcomes.isEmpty {
+                result.errorResponse =
+                    result.errorOutcomes.count == 1 && result.errorOutcomes[0].payload == nil
+                    ? nil
+                    : responseType(result.errorOutcomes, name: "ErrorResponse", path: operationPath)
+            }
         }
         var nestedNames = NameAllocator(
             reserved: Naming.namespaceReserved.union(Naming.endpointReserved)

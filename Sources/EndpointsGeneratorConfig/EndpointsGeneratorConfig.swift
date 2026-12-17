@@ -41,6 +41,15 @@ public struct EndpointsConfiguration: Sendable {
     /// unused renames warn. Renames never change wire values.
     public var renames: [NameTarget: String] = [:]
 
+    /// HTTP header parameters supplied outside the client. Matching ignores ASCII case.
+    public var excludedHeaders: [String] = []
+    /// Bind a wire schema to an existing type, or omit an externally supplied field.
+    public var schemaOverrides: [TypeID: SchemaOverride] = [:]
+    /// Use a shared application error envelope for every operation.
+    public var errorResponseType: String? = nil
+    /// Opt out of default actor isolation in Swift 6.2 or later.
+    public var nonisolatedTypes: Bool = false
+
     /// Creates settings with idiomatic Swift naming and internal access by default.
     public init(
         namespace: String? = nil, accessLevel: AccessLevel = .internal,
@@ -52,7 +61,9 @@ public struct EndpointsConfiguration: Sendable {
         enumCaseNamingStrategy: NamingStrategy = .camelCase,
         operationNamingStrategy: NamingStrategy = .upperCamelCase,
         environmentNamingStrategy: NamingStrategy = .camelCase,
-        acronyms: [String] = [], renames: [NameTarget: String] = [:]
+        acronyms: [String] = [], renames: [NameTarget: String] = [:],
+        excludedHeaders: [String] = [], schemaOverrides: [TypeID: SchemaOverride] = [:],
+        errorResponseType: String? = nil, nonisolatedTypes: Bool = false
     ) {
         self.namespace = namespace
         self.accessLevel = accessLevel
@@ -68,6 +79,10 @@ public struct EndpointsConfiguration: Sendable {
         self.environmentNamingStrategy = environmentNamingStrategy
         self.acronyms = acronyms
         self.renames = renames
+        self.excludedHeaders = excludedHeaders
+        self.schemaOverrides = schemaOverrides
+        self.errorResponseType = errorResponseType
+        self.nonisolatedTypes = nonisolatedTypes
     }
     /// Creates default settings, then applies the supplied changes.
     public init(_ configure: (inout EndpointsConfiguration) -> Void) {
@@ -298,6 +313,16 @@ public enum NameTarget: Hashable, Sendable {
         return false
     }
 }
+/// Explicit wire-model changes for a particular client.
+public enum SchemaOverride: Equatable, Sendable {
+    /// A qualified Swift type name visible to generated code. Use an alias for generic types.
+    case swiftType(String)
+    /// Omit an optional property. Generation fails if the property becomes required.
+    case omit
+    /// A separate encoder supplies this required property on the wire.
+    case providedExternally
+}
+
 /// A component or inline type identified independently of its Swift name.
 /// Equality and hashing compare every string by exact UTF-8 bytes. A string literal
 /// names a component, not a dotted path through generated Swift types.
@@ -317,6 +342,10 @@ public indirect enum InlineOrigin: Hashable, Sendable {
     case property(String, in: TypeID)
     /// The item schema of an array at the given type identity.
     case items(of: TypeID)
+    /// A zero-based index in the original oneOf or anyOf array.
+    case variant(index: Int, of: TypeID)
+    /// The value schema for additionalProperties.
+    case additionalProperties(of: TypeID)
     /// The schema declared inline for the given original parameter.
     case parameter(String, in: ParameterLocation, of: OperationID)
     /// An operation’s request body schema.
@@ -402,6 +431,9 @@ extension InlineOrigin: ByteIdentity {
         case .property(let name, let owner):
             return key("property", [Array(name.utf8), owner.identity])
         case .items(let owner): return key("items", [owner.identity])
+        case .variant(let index, let owner):
+            return key("variant", [Array(String(index).utf8), owner.identity])
+        case .additionalProperties(let owner): return key("additionalProperties", [owner.identity])
         case .parameter(let name, let location, let operation):
             return key(
                 "parameter", [Array(name.utf8), Array(location.rawValue.utf8), operation.identity])

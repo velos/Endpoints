@@ -70,7 +70,7 @@ import Testing
                       required: [id, metadata]
                       properties:
                         id: {type: string}
-                        metadata: {type: object, additionalProperties: {type: string}}
+                        metadata: {type: object, additionalProperties: {allOf: [{type: string}]}}
                 """
             let result = Generator.generate(
                 spec: Data(spec.utf8), configuration: EndpointsConfiguration(strict: false),
@@ -86,9 +86,9 @@ import Testing
     @Test func unsupportedSchemasRespectStrictMode() {
         for definition in [
             "Value: {allOf: [{type: string}, {type: string}]}",
-            "Value: {oneOf: [{type: string}, {type: integer}]}",
-            "Value: {anyOf: [{type: string}, {type: boolean}]}",
-            "Value: {type: object, additionalProperties: {type: string}}",
+            "Value: {oneOf: [{type: string}, {allOf: [{type: integer}]}]}",
+            "Value: {anyOf: [{type: string}, {allOf: [{type: boolean}]}]}",
+            "Value: {type: object, additionalProperties: {allOf: [{type: string}]}}",
             "Value: {type: boolean, enum: [true, false]}",
             "Value: {type: integer, format: int32, enum: [2147483648]}",
             "Value: {type: array}",

@@ -239,6 +239,7 @@ struct NameInventory {
                     guard
                         let place = supportedParameterLocation(parameter.value.location)
                     else { continue }
+                    if place == .header && config.excludesHeader(parameter.value.name) { continue }
                     let target = NameTarget.parameter(parameter.value.name, in: place, of: id)
                     let routeAlias: [NameTarget] =
                         operation.operationId == nil
@@ -273,7 +274,8 @@ struct NameInventory {
                         pointer: input.media.pointer + "/schema")
                 }
                 let groups = groupedResponses(operation, id: id)
-                for group in [groups.successes, groups.errors] {
+                let errors = config.settings.errorResponseType == nil ? groups.errors : []
+                for group in [groups.successes, errors] {
                     for input in group where input.hasBody(method: method) {
                         guard
                             let located = try? lookup.resolve(
@@ -292,6 +294,15 @@ struct NameInventory {
         }
     }
     func filtered(using settings: Configuration) -> Self {
+        // Rebuild only when projected types change the inventory and its diagnostics.
+        // The Swift configuration has already evaluated names for the superset.
+        if !settings.settings.schemaOverrides.isEmpty || !settings.settings.excludedHeaders.isEmpty
+            || settings.settings.errorResponseType != nil
+        {
+            var projected = Self(document: document, source: source, config: settings)
+            projected.collect()
+            return projected
+        }
         var result = self
         func selected(_ id: String?, _ route: String) -> Bool {
             let matches: (String) -> Bool = { matchesGlob($0, id ?? "") || matchesGlob($0, route) }
@@ -318,6 +329,10 @@ struct NameInventory {
         _ schema: JSONSchema, id: TypeID, suggested: String, pointer: String,
         declared: Bool = false
     ) {
+        if config.settings.schemaOverrides[id] != nil {
+            if declared { add(.type(id), suggested, pointer, spec: specName(at: pointer)) }
+            return
+        }
         let isEnum = schema.allowedValues?.isEmpty == false
         let isObject: Bool
         if case .object = schema.value { isObject = true } else { isObject = false }
@@ -375,7 +390,14 @@ struct NameInventory {
         }
         switch schema.value {
         case .object(_, let object):
+            if case .b(let value)? = object.additionalProperties {
+                schemaNames(
+                    value, id: .inline(.additionalProperties(of: id)), suggested: suggested + "Value",
+                    pointer: pointer + "/additionalProperties")
+            }
             for (wire, property) in object.properties {
+                let override = config.settings.schemaOverrides[.inline(.property(wire, in: id))]
+                if override == .omit || override == .providedExternally { continue }
                 let p = pointer + "/properties/" + pointerPart(wire)
                 add(.property(wire, in: id), wire, p, spec: specName(at: p))
                 schemaNames(
@@ -394,6 +416,15 @@ struct NameInventory {
             }
             if members.count == 2, nonNull.count == 1 {
                 schemaNames(nonNull[0], id: id, suggested: suggested, pointer: pointer)
+            } else {
+                add(.type(id), suggested, pointer, spec: extensionName)
+                let keyword: String
+                if case .one = schema.value { keyword = "oneOf" } else { keyword = "anyOf" }
+                for (index, member) in members.enumerated() {
+                    schemaNames(
+                        member, id: .inline(.variant(index: index, of: id)),
+                        suggested: "Variant\(index + 1)", pointer: pointer + "/\(keyword)/\(index)")
+                }
             }
         default: break
         }
@@ -433,6 +464,10 @@ private func canonicalType(_ type: TypeID, operations: [OperationID: OperationID
             return .inline(.property(name, in: canonicalType(owner, operations: operations)))
         case .items(let owner):
             return .inline(.items(of: canonicalType(owner, operations: operations)))
+        case .variant(let index, let owner):
+            return .inline(.variant(index: index, of: canonicalType(owner, operations: operations)))
+        case .additionalProperties(let owner):
+            return .inline(.additionalProperties(of: canonicalType(owner, operations: operations)))
         case .parameter(let name, let location, let op):
             return .inline(.parameter(name, in: location, of: operations[op] ?? op))
         case .body(let op): return .inline(.body(operations[op] ?? op))

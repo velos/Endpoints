@@ -31,6 +31,9 @@ struct Configuration {
         get { settings.accessLevel }
         set { settings.accessLevel = newValue }
     }
+    func excludesHeader(_ wire: String) -> Bool {
+        settings.excludedHeaders.contains { ASCII.lower($0) == ASCII.lower(wire) }
+    }
     var strict: Bool {
         get { settings.strict }
         set { settings.strict = newValue }
@@ -97,6 +100,30 @@ struct Configuration {
             error(
                 "server: .type(\"Server\") must be module-qualified to avoid a recursive typealias",
                 "/server/type")
+        }
+        func checkType(_ name: String, at pointer: String) {
+            let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+            if !parts.allSatisfy({ Naming.isIdentifier(String($0)) && !Naming.keywords.contains(String($0)) }) {
+                error("Expected a qualified Swift type name", pointer)
+            }
+        }
+        if let name = result.settings.errorResponseType {
+            checkType(name, at: "/errorResponseType")
+            if name == "ErrorResponse" { error("Qualify the ErrorResponse type", "/errorResponseType") }
+        }
+        for (id, override) in result.settings.schemaOverrides {
+            switch override {
+            case .omit, .providedExternally:
+                guard case .inline(.property) = id else {
+                    error("Only properties can be omitted: \(typeSwift(id))", "/schemaOverrides")
+                    continue
+                }
+            case .swiftType(let name):
+                checkType(name, at: "/schemaOverrides")
+                if case .inline(.parameter) = id {
+                    error("Parameter type overrides are unsupported", "/schemaOverrides")
+                }
+            }
         }
         var acronyms: Set<String> = []
         for (i, value) in result.settings.acronyms.enumerated() {
@@ -217,6 +244,22 @@ struct Configuration {
                 closed(source.node(at: pointer), ["items"], pointer)
                 return typeID(pointer + "/items").map { .inline(.items(of: $0)) }
             }
+            if keys.contains("variant") {
+                closed(source.node(at: pointer), ["variant", "of"], pointer)
+                guard let node = source.node(at: pointer + "/variant"),
+                    node.tag.rawValue == Tag.Name.int.rawValue, let index = node.int, index >= 0
+                else {
+                    error("Expected a nonnegative variant index", pointer + "/variant")
+                    return nil
+                }
+                return typeID(pointer + "/of").map { .inline(.variant(index: index, of: $0)) }
+            }
+            if keys.contains("additionalProperties") {
+                closed(source.node(at: pointer), ["additionalProperties"], pointer)
+                return typeID(pointer + "/additionalProperties").map {
+                    .inline(.additionalProperties(of: $0))
+                }
+            }
             if keys.contains("parameter") {
                 closed(
                     source.node(at: pointer), ["parameter", "location", "operation"], pointer)
@@ -295,7 +338,8 @@ struct Configuration {
                 "version", "namespace", "accessLevel", "server", "operations", "renames",
                 "enums", "strict", "typeNamingStrategy", "propertyNamingStrategy",
                 "parameterNamingStrategy", "enumCaseNamingStrategy", "operationNamingStrategy",
-                "environmentNamingStrategy", "acronyms",
+                "environmentNamingStrategy", "acronyms", "excludedHeaders", "schemaOverrides",
+                "errorResponseType", "nonisolatedTypes",
             ], "")
         if source.node(at: "/version")?.int != 1
             || source.node(at: "/version")?.tag.rawValue != Tag.Name.int.rawValue
@@ -373,6 +417,43 @@ struct Configuration {
             }
         }
         result.settings.acronyms = strings("/acronyms") ?? EndpointsConfiguration.defaultAcronyms
+        result.settings.excludedHeaders = strings("/excludedHeaders") ?? []
+        result.settings.errorResponseType = str("/errorResponseType")
+        if let node = source.node(at: "/nonisolatedTypes") {
+            if node.tag.rawValue == Tag.Name.bool.rawValue, let flag = node.bool {
+                result.settings.nonisolatedTypes = flag
+            } else {
+                error("nonisolatedTypes must be a boolean", "/nonisolatedTypes")
+            }
+        }
+        if let node = source.node(at: "/schemaOverrides") {
+            if let array = node.sequence {
+                for i in array.indices {
+                    let p = "/schemaOverrides/\(i)"
+                    guard let id = typeID(p + "/type") else { continue }
+                    guard result.settings.schemaOverrides[id] == nil else {
+                        error("Duplicate schema override", p)
+                        continue
+                    }
+                    if let name = str(p + "/swiftType") {
+                        closed(source.node(at: p), ["type", "swiftType"], p)
+                        result.settings.schemaOverrides[id] = .swiftType(name)
+                    } else {
+                        let key = source.node(at: p + "/omit") == nil ? "providedExternally" : "omit"
+                        closed(source.node(at: p), ["type", key], p)
+                        guard let flag = source.node(at: p + "/" + key),
+                            flag.tag.rawValue == Tag.Name.bool.rawValue, flag.bool == true
+                        else {
+                            error("Expected swiftType, omit: true, or providedExternally: true", p)
+                            continue
+                        }
+                        result.settings.schemaOverrides[id] = key == "omit" ? .omit : .providedExternally
+                    }
+                }
+            } else {
+                error("Expected an array of schema overrides", "/schemaOverrides")
+            }
+        }
         if let renameNode = source.node(at: "/renames") {
             if let array = renameNode.sequence {
                 for i in array.indices {
