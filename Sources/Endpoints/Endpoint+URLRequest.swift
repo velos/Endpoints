@@ -12,6 +12,14 @@ import Foundation
 import FoundationNetworking
 #endif
 
+private protocol OptionalHeader {
+    var unwrappedHeader: Any? { get }
+}
+
+extension Optional: OptionalHeader {
+    fileprivate var unwrappedHeader: Any? { self.map { $0 as Any } }
+}
+
 extension Endpoint {
 
     /// Generates a `URLRequest` given the associated request value.
@@ -53,18 +61,24 @@ extension Endpoint {
                 isQuery = false
             }
 
-            guard let parameterValue = value as? ParameterRepresentable else {
+            let encodedValues: [String]
+            if let parameter = value as? ParameterRepresentable {
+                encodedValues = parameter.parameterValue.map { [$0] } ?? []
+            } else if let parameter = value as? MultiValueParameterRepresentable {
+                encodedValues = parameter.parameterValues
+            } else {
                 throw isQuery
                     ? EndpointError.invalidQuery(named: name, type: type(of: value))
                     : EndpointError.invalidForm(named: name, type: type(of: value))
             }
 
-            guard let encodedValue = parameterValue.parameterValue else { continue }
-
-            if isQuery {
-                urlQueryItems.append(URLQueryItem(name: name, value: encodedValue))
-            } else {
-                bodyFormItems.append(URLQueryItem(name: name, value: encodedValue))
+            for encodedValue in encodedValues {
+                let item = URLQueryItem(name: name, value: encodedValue)
+                if isQuery {
+                    urlQueryItems.append(item)
+                } else {
+                    bodyFormItems.append(item)
+                }
             }
         }
 
@@ -106,7 +120,13 @@ extension Endpoint {
 
             switch field.value {
             case .field(let valuePath):
-                value = headerComponents[keyPath: valuePath]
+                let component = headerComponents[keyPath: valuePath]
+                if let optional = component as? OptionalHeader {
+                    guard let unwrapped = optional.unwrappedHeader else { continue }
+                    value = unwrapped
+                } else {
+                    value = component
+                }
             case .fieldValue(let fieldValue):
                 value = fieldValue
             }

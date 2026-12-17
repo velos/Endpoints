@@ -1,0 +1,43 @@
+openapi: 3.1.0
+info: {title: Composition, version: '1'}
+servers: [{url: 'https://example.org'}]
+paths:
+  /records:
+    get:
+      operationId: records
+      parameters:
+        - {name: If-None-Match, in: header, schema: {anyOf: [{type: string}, {type: 'null'}]}}
+        - {name: offset, in: query, schema: {oneOf: [{type: 'null'}, {type: integer}]}}
+      responses:
+        '200':
+          description: Record
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Record'}
+components:
+  schemas:
+    Record:
+      type: object
+      required: [ok, counts, payload]
+      properties:
+        ok: {type: boolean, const: true}
+        counts: {type: object, additionalProperties: {type: integer}}
+        payload: {}
+      additionalProperties: true
+    Labels:
+      type: object
+      properties:
+        id: {type: integer}
+      additionalProperties: {type: string}
+    Choice:
+      oneOf:
+        - {type: string}
+        - {$ref: '#/components/schemas/Record'}
+        - {type: array, items: {type: integer}}
+        - {type: 'null'}
+    Exclusive:
+      oneOf: [{type: integer}, {type: number}]
+    Problem:
+      anyOf:
+        - {type: object, required: [detail], properties: {detail: {type: string}}}
+        - {type: object, required: [message], properties: {message: {type: string}}}
