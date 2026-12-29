@@ -26,3 +26,4 @@ extension DateScopes {
 
     typealias Timestamp = Date
 }
+// swiftlint:enable all

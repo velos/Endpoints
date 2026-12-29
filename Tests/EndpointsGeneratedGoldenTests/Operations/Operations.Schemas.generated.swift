@@ -51,3 +51,4 @@ extension Operations {
         }
     }
 }
+// swiftlint:enable all

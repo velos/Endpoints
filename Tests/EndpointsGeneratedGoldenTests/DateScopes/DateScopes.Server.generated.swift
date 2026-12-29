@@ -26,3 +26,4 @@ enum DateScopes {
         case server1
     }
 }
+// swiftlint:enable all

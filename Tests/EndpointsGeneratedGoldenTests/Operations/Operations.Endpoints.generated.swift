@@ -886,3 +886,4 @@ extension Operations.Mode: PathRepresentable, ParameterRepresentable {}
 
 @available(*, deprecated)
 extension Operations.OldModeEndpoint.Mode: PathRepresentable, ParameterRepresentable {}
+// swiftlint:enable all

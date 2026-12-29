@@ -76,3 +76,4 @@ extension DateScopes {
         }
     }
 }
+// swiftlint:enable all

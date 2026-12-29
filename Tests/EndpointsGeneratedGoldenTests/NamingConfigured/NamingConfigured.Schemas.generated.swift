@@ -135,3 +135,4 @@ extension NamingConfigured {
         }
     }
 }
+// swiftlint:enable all

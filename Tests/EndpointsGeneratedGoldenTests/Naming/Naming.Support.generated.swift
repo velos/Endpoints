@@ -20,3 +20,4 @@ extension Naming {
         }
     }
 }
+// swiftlint:enable all

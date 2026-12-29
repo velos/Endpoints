@@ -91,3 +91,4 @@ extension Boundaries {
         }
     }
 }
+// swiftlint:enable all

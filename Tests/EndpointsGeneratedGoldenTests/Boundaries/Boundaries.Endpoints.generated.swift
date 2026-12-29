@@ -98,3 +98,4 @@ extension Boundaries {
         static var responseDecoder: HTTPResponseJSONDecoder { Boundaries.JSONCoding.makeDecoder() }
     }
 }
+// swiftlint:enable all

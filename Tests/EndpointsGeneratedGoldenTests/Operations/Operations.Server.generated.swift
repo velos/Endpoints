@@ -26,3 +26,4 @@ public enum Operations {
         case server1
     }
 }
+// swiftlint:enable all

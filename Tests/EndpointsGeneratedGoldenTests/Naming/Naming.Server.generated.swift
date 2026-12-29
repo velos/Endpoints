@@ -28,3 +28,4 @@ public enum Naming {
         case production
     }
 }
+// swiftlint:enable all

@@ -148,3 +148,4 @@ extension SchemaEdges {
 extension SchemaEdges.GetModesByStateEndpoint.Level: PathRepresentable, ParameterRepresentable {}
 
 extension SchemaEdges.GetModesByStateEndpoint.State: PathRepresentable, ParameterRepresentable {}
+// swiftlint:enable all

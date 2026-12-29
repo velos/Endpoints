@@ -247,3 +247,4 @@ extension Petstore {
         }
     }
 }
+// swiftlint:enable all

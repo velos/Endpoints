@@ -41,3 +41,4 @@ public enum Petstore {
         case staging
     }
 }
+// swiftlint:enable all

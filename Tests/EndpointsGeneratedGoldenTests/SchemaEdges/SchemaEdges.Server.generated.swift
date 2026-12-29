@@ -33,3 +33,4 @@ enum SchemaEdges {
         case alpha
     }
 }
+// swiftlint:enable all

@@ -58,3 +58,4 @@ extension Composition {
         }
     }
 }
+// swiftlint:enable all

@@ -64,6 +64,7 @@ The generator supports untagged `oneOf` and `anyOf`, nullable responses, diction
    // Inputs: spec sha256 3f2a9c1d7e8b4f60, config sha256 none
    // swiftlint:disable all
    ```
+   Each file ends with `// swiftlint:enable all` to close the header directive.
    Version is the constant `GeneratorVersion.current`; SHA-256 (self-contained implementation, test vectors) of the raw spec and config bytes, 16 hex chars. The source label is always `<Stem>.openapi`; the actual basename and directory never appear in output.
 7. **No network, no filesystem beyond inputs.** Local `$ref`s only; `ReferenceError.cannotLookupRemoteReference` is a hard error in both modes. Networking imports are banned (rule 4) because SwiftPM's sandbox is a no-op on Linux.
 8. **Text format.** UTF-8, no BOM, `\n`, 4-space indent, no trailing whitespace, exactly one trailing `\n`, at most one consecutive blank line. `CodeWriter.finish()` asserts these; a test checks every golden.
@@ -430,6 +431,7 @@ public enum Petstore {
         case server1
     }
 }
+// swiftlint:enable all
 ```
 
 ### 7.2 `Petstore.Endpoints.generated.swift` — path + query + header + JSON body, status-tagged response, typed error

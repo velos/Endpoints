@@ -42,11 +42,13 @@ struct Rendering {
     func file(_ body: (inout CodeWriter) -> Void) -> Data {
         var writer = CodeWriter()
         writer.line(header)
+        writer.line("// swiftlint:disable all")
         writer.line()
         writer.line("import Endpoints")
         writer.line("import Foundation")
         writer.line()
         body(&writer)
+        writer.line("// swiftlint:enable all")
         return Data(writer.finish().utf8)
     }
 

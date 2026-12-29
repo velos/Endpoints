@@ -44,6 +44,9 @@ func generation(_ stem: String, configuration: EndpointsConfiguration) throws ->
                 try Data(contentsOf: directory.appendingPathComponent(file.name)) == file.bytes,
                 "Golden drift: \(file.name)")
             let text = String(decoding: file.bytes, as: UTF8.self)
+            let directives = text.split(separator: "\n").filter { $0.hasPrefix("// swiftlint:") }
+            #expect(directives == ["// swiftlint:disable all", "// swiftlint:enable all"])
+            #expect(text.hasSuffix("// swiftlint:enable all\n"))
             #expect(!text.contains("\r") && !text.contains("\u{feff}") && !text.contains("\t"))
             #expect(text.hasSuffix("\n") && !text.hasSuffix("\n\n") && !text.contains("\n\n\n"))
             #expect(!text.components(separatedBy: "\n").contains { $0.hasSuffix(" ") })

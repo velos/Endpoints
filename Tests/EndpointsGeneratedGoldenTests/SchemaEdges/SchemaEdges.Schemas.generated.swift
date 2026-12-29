@@ -149,3 +149,4 @@ extension SchemaEdges {
         }
     }
 }
+// swiftlint:enable all

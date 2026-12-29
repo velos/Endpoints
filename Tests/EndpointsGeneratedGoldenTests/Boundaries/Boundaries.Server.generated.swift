@@ -28,3 +28,4 @@ enum Boundaries {
         case production
     }
 }
+// swiftlint:enable all

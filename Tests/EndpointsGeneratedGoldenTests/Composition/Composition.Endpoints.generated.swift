@@ -154,3 +154,4 @@ extension Composition {
 }
 
 extension Composition.PetsEndpoint.KindsItem: PathRepresentable, ParameterRepresentable {}
+// swiftlint:enable all
