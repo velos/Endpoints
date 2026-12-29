@@ -1,6 +1,8 @@
 # Runtime hooks and status/parameter generation verification
 
-Base: foundation commit `54563a1`. This phase is uncommitted. Local toolchain:
+This historical report covers the implementation after `54563a1`. The optional header and empty `EmptyCodable` error issues recorded below have since been fixed. See the [generator guide](../Sources/Endpoints/Endpoints.docc/Generating.md) for current behavior.
+
+Local toolchain:
 Apple Swift 6.4 (`swiftlang-6.4.0.34.1`), arm64 macOS, SwiftPM's default
 `swiftbuild` engine. Linux Swift 6.1 execution remains an owner-run check.
 

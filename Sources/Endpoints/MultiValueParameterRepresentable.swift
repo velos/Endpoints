@@ -23,3 +23,19 @@ where Wrapped: MultiValueParameterRepresentable {
     /// takes precedence over this repeated-key representation.
     public var parameterValues: [String] { self?.parameterValues ?? [] }
 }
+
+extension MultiValueParameterRepresentable {
+    /// Sends a single query item with comma-separated elements (OpenAPI form, explode false).
+    /// Use a key path such as `\.tags.commaSeparatedQuery`. Empty lists omit the item.
+    public var commaSeparatedQuery: CommaSeparatedQuery {
+        CommaSeparatedQuery(values: parameterValues)
+    }
+}
+
+/// A form-style array query item. Obtain it from a multi-value parameter's
+/// `commaSeparatedQuery` property to preserve element boundaries during encoding.
+public struct CommaSeparatedQuery: ParameterRepresentable, Sendable {
+    let values: [String]
+    /// The unescaped value passed to a custom query encoder.
+    public var parameterValue: String? { values.isEmpty ? nil : values.joined(separator: ",") }
+}

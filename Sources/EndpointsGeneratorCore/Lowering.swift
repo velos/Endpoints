@@ -15,6 +15,7 @@ struct Lowering {
     let config: Configuration
     let namespace: String
     let resolutions: NameResolutions
+    var serverLists: [Located<[OpenAPI.Server]>] = []
     var diagnostics: [Diagnostic] = []
     struct ComponentName {
         let original: String
@@ -233,8 +234,16 @@ struct Lowering {
             var allocator = NameAllocator(
                 reserved: ["rawValue", "allCases", "hashValue"],
                 candidates: resolutions.allocations(in: .environments))
-            for (index, specServer) in document.servers.enumerated() {
-                let sourcePointer = "/servers/\(index)"
+            let shared = serverLists.first ?? Located(value: document.servers, pointer: "/servers")
+            if let conflict = serverLists.first(where: { $0.value != shared.value }) {
+                diagnostics.append(source.diagnostic(
+                    "Selected operations use different server lists (\(shared.pointer) and \(conflict.pointer)). "
+                        + "Select operations with shared servers or configure server: .type(...) or .environments(...).",
+                    conflict.pointer))
+                return server
+            }
+            for (index, specServer) in shared.value.enumerated() {
+                let sourcePointer = shared.pointer + "/\(index)"
                 let target = NameTarget.environment(specServer.description ?? "server\(index + 1)")
                 let name: String
                 do {
@@ -589,19 +598,6 @@ struct Lowering {
         declaration.nested.sort { utf8Less($0.name, $1.name) }
     }
 
-    private func nullableMember(_ schema: JSONSchema) -> JSONSchema? {
-        switch schema.value {
-        case .one(let members, _), .any(let members, _):
-            guard members.count == 2 else { return nil }
-            let values = members.filter {
-                if case .null = $0.value { return false }
-                return true
-            }
-            return values.count == 1 ? values[0] : nil
-        default: return nil
-        }
-    }
-
     private mutating func additionalValue(
         _ schema: JSONSchema, path: String, typeID: TypeID, pointer: String,
         nested: inout [TypeDecl]
@@ -630,9 +626,6 @@ struct Lowering {
     ) throws -> EndpointDecl {
         guard method.isSupported else {
             throw unsupported("HTTP method '\(method.rawValue)'", pointer)
-        }
-        guard operation.servers == nil && item.servers == nil else {
-            throw unsupported("operation or path-level servers", pointer)
         }
         let original = operation.operationId ?? identity
         let operationID =
@@ -740,9 +733,8 @@ struct Lowering {
                         target: parameterTarget)
                     result.pathParams.append(property)
                 case .query:
-                    let isArray: Bool
                     if case .array(let element) = propertyType {
-                        isArray = true
+                        property.commaSeparated = !context.explode
                         let itemSchema: JSONSchema?
                         if case .array(_, let array) = schema.value {
                             itemSchema = array.items
@@ -758,17 +750,14 @@ struct Lowering {
                                 "query array elements must be scalar or enum values", sourcePointer)
                         }
                     } else {
-                        isArray = false
                         guard isScalar else {
                             throw unsupported(
                                 "query parameters must be scalar or array values", sourcePointer)
                         }
                     }
-                    guard !nullable(schema), context.style == .form, !context.allowReserved,
-                        !isArray || context.explode
-                    else {
+                    guard !nullable(schema), context.style == .form, !context.allowReserved else {
                         throw unsupported(
-                            "query parameters require form serialization with exploded arrays",
+                            "query parameters require form serialization without allowReserved",
                             sourcePointer)
                     }
                     try queryNames.claim(
@@ -867,9 +856,12 @@ struct Lowering {
                     : responseType(result.errorOutcomes, name: "ErrorResponse", path: operationPath)
             }
         }
+        var nestedReserved = Naming.namespaceReserved.union(Naming.endpointReserved)
+            .subtracting(["Body", "Response", "ErrorResponse"]).union([namespace])
+        if case .optional = result.response { nestedReserved.insert("Response") }
+        if case .optional = result.errorResponse { nestedReserved.insert("ErrorResponse") }
         var nestedNames = NameAllocator(
-            reserved: Naming.namespaceReserved.union(Naming.endpointReserved)
-                .subtracting(["Body", "Response", "ErrorResponse"]).union([namespace]),
+            reserved: nestedReserved,
             candidates: result.nested.map {
                 NameAllocation(
                     name: $0.name,

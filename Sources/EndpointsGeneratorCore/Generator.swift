@@ -153,7 +153,7 @@ public enum Generator {
         var lowering = Lowering(
             document: loaded.document, source: loaded.source,
             configSource: configSource, config: configuration, namespace: namespace,
-            resolutions: resolutions)
+            resolutions: resolutions, serverLists: inventory.serverLists)
         let module = lowering.lower()
         diagnostics += lowering.diagnostics
         diagnostics.sort(by: Diagnostic.less)

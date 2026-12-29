@@ -59,6 +59,7 @@ struct Property {
     var presence: Presence
     var docs: [String] = []
     var deprecated = false
+    var commaSeparated = false
 
     var storageName: String {
         deprecated ? "_" + name.replacingOccurrences(of: "`", with: "") : name
@@ -196,9 +197,7 @@ struct Module {
     var usesOpenRecords = false
     var parameterConformances: [ParameterConformance] = []
 
-    /// Resolve Date use through aliases and nested declarations once per named
-    /// type. Memoization also keeps a shared acyclic component graph linear.
-    mutating func resolveDateUsage() {
+    var declarationsByName: [String: TypeDecl] {
         var declarations: [String: TypeDecl] = [:]
         func collect(_ declaration: TypeDecl, parent: String) {
             let path = parent + "." + declaration.name
@@ -211,6 +210,13 @@ struct Module {
                 collect(declaration, parent: namespace + "." + endpoint.name)
             }
         }
+        return declarations
+    }
+
+    /// Resolve Date use through aliases and nested declarations once per named
+    /// type. Memoization also keeps a shared acyclic component graph linear.
+    mutating func resolveDateUsage() {
+        let declarations = declarationsByName
         func containsJSON(_ type: TypeRef) -> Bool {
             switch type {
             case .json: return true

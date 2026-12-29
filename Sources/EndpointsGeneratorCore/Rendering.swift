@@ -4,6 +4,14 @@ import Foundation
 struct Rendering {
     let module: Module
     let header: String
+    let declarations: [String: TypeDecl]
+
+    init(module: Module, header: String) {
+        self.module = module
+        self.header = header
+        self.declarations = module.declarationsByName
+    }
+
     var access: String { module.access.prefix }
     var isolation: String { module.nonisolatedTypes ? "nonisolated " : "" }
     var typeAccess: String { access + isolation }
@@ -504,9 +512,8 @@ struct Rendering {
             writer.indent()
             for (index, property) in endpoint.queryParams.enumerated() {
                 let comma = index == endpoint.queryParams.count - 1 ? "" : ","
-                writer.line(
-                    ".query(\(swiftLiteral(property.wire)), path: \\.\(property.storageName))\(comma)"
-                )
+                let path = property.storageName + (property.commaSeparated ? ".commaSeparatedQuery" : "")
+                writer.line(".query(\(swiftLiteral(property.wire)), path: \\.\(path))\(comma)")
             }
             writer.outdent()
             writer.line("]\(headers.isEmpty ? "" : ",")")

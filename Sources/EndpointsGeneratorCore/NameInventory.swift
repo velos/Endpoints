@@ -138,6 +138,7 @@ struct NameInventory {
     let source: Source
     let config: Configuration
     var requests: [NameRequest] = []
+    private(set) var serverLists: [Located<[OpenAPI.Server]>] = []
     private var targets: Set<NameTarget> = []
     private var selectionID: String?
     private var selectionRoute: String?
@@ -184,13 +185,7 @@ struct NameInventory {
                 aliases: aliases, operationID: selectionID, route: selectionRoute))
     }
     mutating func collect() {
-        if config.serverType == nil && !config.hasEnvironments {
-            for (i, server) in document.servers.enumerated() {
-                let pointer = "/servers/\(i)"
-                let name = server.description ?? "server\(i + 1)"
-                add(.environment(name), name, pointer, spec: specName(at: pointer))
-            }
-        }
+        var serverPointers: Set<String> = []
         for (key, schema) in document.components.schemas {
             let pointer = "/components/schemas/" + pointerPart(key.rawValue)
             schemaNames(
@@ -219,6 +214,17 @@ struct NameInventory {
                     operation.operationId.map(OperationID.id)
                     ?? .route(method: method, path: path.rawValue)
                 let pointer = item.pointer + "/" + method.rawValue
+                if config.serverType == nil && !config.hasEnvironments {
+                    let servers: Located<[OpenAPI.Server]>
+                    if let local = operation.servers {
+                        servers = Located(value: local, pointer: pointer + "/servers")
+                    } else if let local = item.value.servers {
+                        servers = Located(value: local, pointer: item.pointer + "/servers")
+                    } else {
+                        servers = Located(value: document.servers, pointer: "/servers")
+                    }
+                    if serverPointers.insert(servers.pointer).inserted { serverLists.append(servers) }
+                }
                 selectionID = operation.operationId
                 selectionRoute = route
                 operationPointers.append(
@@ -285,18 +291,37 @@ struct NameInventory {
                                 lookup: lookup),
                             isJSON(media.name), let schema = media.value.schema
                         else { continue }
+                        // Leave the associated type name available for the optional alias.
+                        let suffix = group.count == 1 && lookup.needsOptionalPayload(schema) ? "Body" : ""
                         schemaNames(
-                            schema, id: input.typeID, suggested: input.suggestedName,
+                            schema, id: input.typeID, suggested: input.suggestedName + suffix,
                             pointer: media.pointer + "/schema")
                     }
                 }
             }
         }
+        guard config.serverType == nil && !config.hasEnvironments else { return }
+        if serverLists.isEmpty {
+            serverLists.append(Located(value: document.servers, pointer: "/servers"))
+        }
+        // The Swift configuration evaluates names before filtering operations.
+        // Include candidates from every possible selected server list.
+        selectionID = nil
+        selectionRoute = nil
+        for list in serverLists {
+            for (i, server) in list.value.enumerated() {
+                let pointer = list.pointer + "/\(i)"
+                let name = server.description ?? "server\(i + 1)"
+                add(.environment(name), name, pointer, spec: specName(at: pointer))
+            }
+        }
     }
+
     func filtered(using settings: Configuration) -> Self {
         // Rebuild only when projected types change the inventory and its diagnostics.
         // The Swift configuration has already evaluated names for the superset.
-        if !settings.settings.schemaOverrides.isEmpty || !settings.settings.excludedHeaders.isEmpty
+        if serverLists.contains(where: { $0.pointer != "/servers" })
+            || !settings.settings.schemaOverrides.isEmpty || !settings.settings.excludedHeaders.isEmpty
             || settings.settings.errorResponseType != nil
         {
             var projected = Self(document: document, source: source, config: settings)
@@ -410,12 +435,8 @@ struct NameInventory {
                     pointer: pointer + "/items")
             }
         case .one(let members, _), .any(let members, _):
-            let nonNull = members.filter {
-                if case .null = $0.value { return false }
-                return true
-            }
-            if members.count == 2, nonNull.count == 1 {
-                schemaNames(nonNull[0], id: id, suggested: suggested, pointer: pointer)
+            if let wrapped = nullableMember(schema) {
+                schemaNames(wrapped, id: id, suggested: suggested, pointer: pointer)
             } else {
                 add(.type(id), suggested, pointer, spec: extensionName)
                 let keyword: String

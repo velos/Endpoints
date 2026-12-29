@@ -48,6 +48,13 @@ struct ComponentLookup {
         return Located(value: value, pointer: location)
     }
 
+    /// Two-member nullable unions lower to their non-null member. Larger unions
+    /// already have an explicit null case and must not get a second representation.
+    func needsOptionalPayload(_ schema: JSONSchema) -> Bool {
+        let resolved = (try? self.schema(schema)) ?? schema
+        return schema.nullable || resolved.nullable || nullableMember(resolved) != nil
+    }
+
     func schema(named name: String) throws -> JSONSchema {
         guard
             let schema = components.schemas.first(where: { wireEqual($0.key.rawValue, name) })?
@@ -65,6 +72,19 @@ struct ComponentLookup {
             current = try schema(named: name)
         }
         return current
+    }
+}
+
+func nullableMember(_ schema: JSONSchema) -> JSONSchema? {
+    switch schema.value {
+    case .one(let members, _), .any(let members, _):
+        guard members.count == 2 else { return nil }
+        let values = members.filter {
+            if case .null = $0.value { return false }
+            return true
+        }
+        return values.count == 1 ? values[0] : nil
+    default: return nil
     }
 }
 #endif

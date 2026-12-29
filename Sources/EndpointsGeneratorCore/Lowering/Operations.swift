@@ -74,19 +74,21 @@ extension Lowering {
                     guard let schema = media.value.schema else {
                         throw unsupported("JSON responses require a schema", media.pointer)
                     }
+                    let payload: TypeRef
                     if inputs.count == 1 {
-                        outcome.payload = try type(
+                        payload = try type(
                             schema, path: path,
                             typeID: typeID,
                             pointer: media.pointer + "/schema", nested: &nested)
                     } else {
                         // Inline union members live inside the union, as in §5.6.
-                        outcome.payload = try type(
+                        payload = try type(
                             schema, path: path + "." + name,
                             typeID: typeID, pointer: media.pointer + "/schema",
                             nested: &unionChildren
                         )
                     }
+                    outcome.payload = lookup.needsOptionalPayload(schema) ? .optional(payload) : payload
                 } else {
                     outcome.payload = .data
                     outcome.rawBody = true

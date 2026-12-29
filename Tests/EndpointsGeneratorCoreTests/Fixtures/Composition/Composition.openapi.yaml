@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info: {title: Composition, version: '1'}
-servers: [{url: 'https://example.org'}]
 paths:
   /records:
+    servers: [{url: 'https://example.org'}]
     get:
       operationId: records
       parameters:
@@ -14,8 +14,65 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Record'}
+  /nickname:
+    servers: [{url: 'https://overridden.example.org'}]
+    get:
+      servers: [{url: 'https://example.org'}]
+      operationId: nickname
+      responses:
+        '200':
+          description: Optional name
+          content:
+            application/json:
+              schema: {anyOf: [{type: string}, {type: 'null'}]}
+        '404':
+          description: Optional problem
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {type: 'null'}
+                  - {type: object, required: [detail], properties: {detail: {type: string}}}
+  /pets:
+    servers: [{url: 'https://example.org'}]
+    get:
+      operationId: pets
+      parameters:
+        - {name: kinds, in: query, explode: false, schema: {type: array, items: {type: string, enum: [cat, dog]}}}
+        - {name: names, in: query, style: form, explode: false, schema: {type: array, items: {type: string}}}
+        - {name: ids, in: query, schema: {type: array, items: {type: integer}}}
+      responses:
+        '200':
+          description: Optional pet
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MaybePet'}
+        '204': {description: No content}
 components:
   schemas:
+    MaybePet:
+      oneOf: [{$ref: '#/components/schemas/Pet'}, {type: 'null'}]
+    Pet:
+      oneOf:
+        - type: object
+          required: [kind, name]
+          properties:
+            kind: {type: string, enum: [cat]}
+            name: {type: string}
+            color: {type: string, enum: [black, white]}
+        - {$ref: '#/components/schemas/Dog'}
+    Dog:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: {$ref: '#/components/schemas/DogKind'}
+        name: {type: string}
+        color: {type: string, enum: [black, white]}
+    DogKind: {type: string, enum: [dog]}
+    Code:
+      oneOf:
+        - {type: integer, enum: [1, 2]}
+        - {type: integer, enum: [2, 3]}
     Record:
       type: object
       required: [ok, counts, payload]

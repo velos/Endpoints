@@ -187,6 +187,25 @@ private struct RepeatedEndpoint: Endpoint {
         )
     }
 
+    @Test func customQueryEncoderReceivesOneJoinedValueAndSkipsNilElements() throws {
+        struct CustomQuery: Endpoint {
+            typealias Server = TestServer
+            typealias Response = Void
+            struct ParameterComponents: Sendable { let tags: [String?] }
+            static let definition = Definition<Self>(
+                method: .get, path: "hooks/list",
+                parameters: [.query("tag", path: \.tags.commaSeparatedQuery)])
+            static var queryEncodingStrategy: QueryEncodingStrategy {
+                .custom { ($0.name, $0.value?.replacingOccurrences(of: ",", with: "%2C")) }
+            }
+            let parameterComponents: ParameterComponents
+        }
+        let request = try CustomQuery(parameterComponents: .init(tags: [nil, "a", "b"])).urlRequest()
+        #expect(request.url?.query == "tag=a%2Cb")
+        let empty = try CustomQuery(parameterComponents: .init(tags: [nil])).urlRequest()
+        #expect(empty.url?.query?.isEmpty != false)
+    }
+
     @Test func nilScalarDoesNotFallThroughToMultiValueRepresentation() throws {
         let request = try RepeatedEndpoint(
             parameterComponents: .init(values: nil, omitScalar: true)

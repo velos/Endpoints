@@ -142,7 +142,8 @@ public protocol Endpoint: Sendable {
     /// ``Parameter/query(_:path:)`` and ``Parameter/form(_:path:)`` read a property of
     /// this type. ``Parameter/queryValue(_:value:)`` and ``Parameter/formValue(_:value:)``
     /// send a fixed value instead. Properties conform to ``ParameterRepresentable``
-    /// or ``MultiValueParameterRepresentable``; arrays send repeated keys in value order.
+    /// or ``MultiValueParameterRepresentable``. Arrays send repeated keys by default.
+    /// Use `\.tags.commaSeparatedQuery` for a single comma-separated query item.
     /// Nil values, empty arrays, and nil array elements are omitted. A single-value
     /// ``ParameterRepresentable`` conformance takes precedence.
     associatedtype ParameterComponents: Sendable = Void

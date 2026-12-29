@@ -91,6 +91,19 @@ import Testing
         #expect(generate(bad).hasErrors)
     }
 
+    @Test func enumChecksUseGeneratedNamesAndRespectClosedEnums() throws {
+        let renamed = try generation("Composition", configuration: EndpointsConfiguration(renames: [
+            .property("kind", in: "Dog"): "species",
+            .type("DogKind"): "Species",
+        ]))
+        #expect(renamed.diagnostics.isEmpty)
+        let swift = renamed.files.map { String(decoding: $0.bytes, as: UTF8.self) }.joined()
+        #expect(swift.contains("Composition.Species.knownValues.contains(value.species)"))
+        let closed = try generation("Composition", configuration: EndpointsConfiguration(enums: .closed))
+        #expect(closed.diagnostics.isEmpty)
+        #expect(!closed.files.contains { String(decoding: $0.bytes, as: UTF8.self).contains("knownValues") })
+    }
+
     @Test func nestedTypesCanBeRenamed() throws {
         let result = try generation("Composition", configuration: EndpointsConfiguration(renames: [
             .type(.inline(.variant(index: 0, of: "Problem"))): "Detail",

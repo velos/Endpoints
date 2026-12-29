@@ -1,11 +1,8 @@
 # OpenAPI → Endpoints Generator: Architecture and Implementation Plan (revised after review)
 
-Repository: `/Users/zac/Projects/velos/Endpoints/.claude/worktrees/openapi-endpoint-generation-f58e25`
-Status: foundation committed as `54563a1`; runtime hooks (§6.1–6.3) and full parameter/status-response generation committed as `f0c87c7`. Path encoding fix velos/Endpoints#24 is merged; generated embedded paths use individually encoded values. Naming (§5.7 and the Swift configuration file) is superseded by `OpenAPIGenerator-Naming.md`, implemented in `88cff79` and `66c2b9b`. Local verification is recorded in OpenAPIGenerator-RuntimeHooks-Verification.md (foundation history: OpenAPIGenerator-Verification.md). Linux `swift:6.1` and native Xcode (macOS and iOS simulator targets) have been verified for the naming phases.
+This document records the implementation plan and includes examples of proposed features. See the [generator guide](../Sources/Endpoints/Endpoints.docc/Generating.md) for the supported interface and [naming guide](OpenAPIGenerator-Naming.md) for Swift configuration. Earlier verification reports describe the revisions tested at the time.
 
-**This document is the full plan, not a description of what's built.** The mapping tables in §5 include constructs from later phases that the generator doesn't support yet. Those include `oneOf`/`anyOf`/`allOf`, discriminators, recursion, `additionalProperties` and free-form objects, multipart and form bodies, and cookie parameters, and today they report "unsupported". For the current behaviour, see the user guide, `Sources/Endpoints/Endpoints.docc/Generating.md`, and the code.
-
-**Separately owned runtime bugs:** path double encoding is fixed in velos/Endpoints#24 (merged into this branch). Optional header omission (§6.4) and empty-body `EmptyCodable` error decoding (the last part of §6.1) are still to be fixed separately, and this branch leaves their implementations untouched. Generated integration tests assert the intended behavior, using `withKnownIssue` only for those two bugs. Remove each wrapper when its fix lands.
+The generator supports untagged `oneOf` and `anyOf`, nullable responses, dictionaries and open records. Explicit discriminator mapping, `allOf` and recursive schemas remain outside the supported subset. The runtime handles optional headers and empty default error bodies.
 
 ---
 
@@ -223,11 +220,11 @@ IR (arrays only, no dictionaries; local lookup/memoization tables do not cross t
 | operation `deprecated` | `@available(*, deprecated)` on the endpoint; schema-level deprecation uses documentation only (§5.6) | supported |
 | `security: []` | `static var auth: NoAuth { NoAuth() }` | supported |
 | operation `security` naming a scheme other than the document's | inherits server auth + **note** diagnostic | degraded (credentials are runtime state) |
-| op/path-level `servers` | error (strict) / skip op with warning | unsupported |
+| op/path-level `servers` | operation overrides path, then root. Selected operations must share a list or use a configured server | supported |
 | `callbacks`, `links`, webhooks | ignored silently (not client surface) | n/a |
 
 ### 5.3 Parameters
-Scalar path and header parameters use `simple` serialization; `explode` has no effect on scalars and either value is accepted. Query scalars use `form` (either `explode` value), while query arrays require `form` plus `explode: true`. Other styles are unsupported.
+Scalar path and header parameters use `simple` serialization; `explode` has no effect on scalars and either value is accepted. Query scalars use `form` (either `explode` value), while query arrays use `form` with repeated keys or comma-separated elements. Other styles are unsupported.
 
 Header parameter override identities compare names case-insensitively with ASCII folding; other wire names compare UTF-8 bytes. Dropped explicit 3xx statuses and 1XX/3XX ranges produce source-marked note diagnostics.
 
@@ -245,8 +242,9 @@ Ordinary interpolation cannot replace this strategy with the current runtime: `"
 | query scalar required/optional | `T` / `T?` | supported |
 | query `date-time`/`date`/`uri` | `String` (`Date.parameterValue` is a local-time day; not used for params) | degraded, documented |
 | query array, `form`+`explode: true` (default) | `[T]` / `[T]?` → repeated keys (§6.2) | supported |
+| query array, `form` with `explode: false` | `[T]` / `[T]?` → one key with comma-separated, individually escaped elements | supported |
 | query array other styles, objects, `deepObject`, `content:` | unsupported (error / skip param) | unsupported |
-| header `String`/`Int`/`Int32`/`Int64`/`Double`/`Bool` and optionals | `HeaderComponents` property (optional needs §6.4) | supported |
+| header `String`/`Int`/`Int32`/`Int64`/`Double`/`Bool` and optionals | `HeaderComponents` property (nil omits the header, §6.4) | supported |
 | header enum/other | unsupported (error / skip param) | unsupported |
 | cookie params | unsupported (error / skip param) | unsupported |
 | `deprecated` | `@available(*, deprecated)` on the public property; generated uses go through non-deprecated backing storage | supported |
@@ -291,14 +289,12 @@ Models are `Codable, Hashable, Sendable`, properties `var`, explicit memberwise 
 | `boolean` | `Bool` | supported |
 | `array` | `[T]`; no `items` → `[JSONValue]` | supported |
 | object with only `additionalProperties` / free-form | `[String: T]` / `[String: JSONValue]` | supported |
-| `properties` **and** `additionalProperties` | error (strict) / drop extras with warning | unsupported |
+| `properties` **and** `additionalProperties` | named fields plus a dictionary for extra keys | supported |
 | `{}`, `fragment`, `not`, lone `null` | `JSONValue` + note | degraded |
-| `allOf` of objects/refs | flattened `struct`; same wire name in two members must resolve to the identical `TypeRef`, else **error**; required = union of members' required | supported |
-| `allOf` with non-object member | error | unsupported |
-| `oneOf` + `discriminator` | `enum` with a case per member; `init(from:)` reads the discriminator key and switches on `mapping` values (default: component name); payload decoded with the same decoder; `encode(to:)` forwards | supported |
-| `oneOf`/`anyOf` without discriminator | untagged `enum` **only if** members are pairwise distinguishable by JSON kind (null, bool, number, string, array, object — each at most once); dispatch inspects the kind via `singleValueContainer` probes in that fixed order; otherwise **error** "add a discriminator" | supported / unsupported |
-| `discriminator` on an `allOf` base | base stays a struct; note | degraded |
-| recursive schemas | dependency graph; edges through `array`/`dictionary` need no boxing; every other edge inside a strongly connected component gets `@Indirect` (Support); unions in a cycle are `indirect enum` | supported |
+| `oneOf` / `anyOf` | try each alternative, checking enum alternatives and distinct enum tags. Require one match for `oneOf` and preserve overlapping `anyOf` matches in `.multiple` | supported |
+| `oneOf` / `anyOf` pairing one type with `null` | use `T?` for nullable fields and JSON response payloads, including error and status cases | supported |
+| `discriminator.mapping` | no mapping-based dispatch | unsupported |
+| `allOf` and recursive schemas | generation diagnostic | unsupported |
 | inline object in property `owner` | nested `Pet.Owner` | supported |
 | inline object as array item of `tags` | nested `Pet.TagsItem` | supported |
 | inline enum in property/parameter | nested `Pet.Status` / `ListPetsEndpoint.Status` | supported |
@@ -372,7 +368,7 @@ public struct HTTPResponseJSONDecoder: DecoderType, Sendable {
 ```
 The initializers are disjoint: `init(configure:)` creates a JSON decoder with no raw-data statuses, while `init(isRawDataStatus:configure:)` requires a selector and also decodes its selected statuses as Data. A trailing closure after `isRawDataStatus:` binds to `configure`. Only the response-aware overload sets the HTTP userInfo keys or invokes `isRawDataStatus`; raw decoding forces `.base64` after configuration.
 
-Call sites switch to the three-argument form: `URLSession+Async.performRequest` (its `transform` gains the `HTTPURLResponse`), the three `endpointTask` overloads, `URLSession+Combine`, and the error path in `Definition+URLResponse.swift`. `Definition.response(data:response:error:)` keeps its public signature; a new internal variant returns the `HTTPURLResponse` alongside the data. Existing `JSONDecoder` users are untouched (default method). The `EmptyCodable.init(from:)` empty-body behavior is intentionally deferred to `claude/endpoints-runtime-fixes`; the public response helper otherwise preserves its existing status/data/error behavior. Combine delegates to the async implementation, so metadata forwarding there covers its publishers too.
+Call sites switch to the three-argument form: `URLSession+Async.performRequest` (its `transform` gains the `HTTPURLResponse`), the three `endpointTask` overloads, `URLSession+Combine`, and the error path in `Definition+URLResponse.swift`. `Definition.response(data:response:error:)` keeps its public signature; a new internal variant returns the `HTTPURLResponse` alongside the data. Existing `JSONDecoder` users are untouched (default method). An empty error body with the default `EmptyCodable` error type returns a typed error without decoding; the public response helper otherwise preserves its existing status/data/error behavior. Combine delegates to the async implementation, so metadata forwarding there covers its publishers too.
 
 ### 6.2 Repeated query/form parameters
 ```swift
@@ -385,8 +381,8 @@ In `urlRequest(in:)` the existing `ParameterRepresentable` check runs **first** 
 ### 6.3 Conformances
 `extension ParameterRepresentable where Self: RawRepresentable, RawValue: ParameterRepresentable` and the `PathRepresentable` twin (default implementations); `Int32`, `Int64`, `UUID`: `ParameterRepresentable` and `PathRepresentable`.
 
-### 6.4 Optional headers (separate bug-fix branch)
-`Optional<String>` isn't `CustomStringConvertible`, so optional header components currently throw `invalidHeader`. An internal `OptionalHeaderValue` protocol (`extension Optional where Wrapped: CustomStringConvertible`) makes `nil` omit the header and `.some` use the wrapped `description`. Behaviour change limited to a case that previously always threw.
+### 6.4 Optional headers
+The runtime unwraps optional headers before checking `CustomStringConvertible`. A nil value omits the header. A present value uses the wrapped value’s `description`.
 
 ---
 
@@ -576,7 +572,9 @@ extension Petstore {
 ```
 Checks: `Definition.init` uses `T.Server()` (generated `public init() {}`); `\(path: \.storeId)` needs `Int64: PathRepresentable` (§6.3); `[String]?` needs §6.2; `String?` header needs §6.4; `Response: Sendable` holds; the union is `Decodable` only, which satisfies `where T.Response: Decodable`; `ErrorResponse: Decodable & Sendable` holds; `HTTPResponseJSONDecoder` conforms to `DecoderType`, so `ResponseDecoder`/`ErrorDecoder` infer.
 
-### 7.3 `Petstore.Schemas.generated.swift` — extensible enum, required-nullable, CodingKeys, discriminated and kind-dispatched unions
+### 7.3 Proposed `Petstore.Schemas.generated.swift` example
+
+The discriminator and kind dispatch below illustrate the original design. For the emitted union decoding code see the [Composition fixture](../Tests/EndpointsGeneratedGoldenTests/Composition/Composition.Schemas.generated.swift).
 ```swift
 extension Petstore {
 
@@ -879,10 +877,10 @@ Acceptance: fresh clones of both Examples against the tag build and test on both
 
 ---
 
-### Critical Files for Implementation
-- `/Users/zac/Projects/velos/Endpoints/.claude/worktrees/openapi-endpoint-generation-f58e25/Package.swift` — tools 6.1, trait, pins, generator targets in both `#if os(Linux)` branches
-- `/Users/zac/Projects/velos/Endpoints/.claude/worktrees/openapi-endpoint-generation-f58e25/Sources/Endpoints/Endpoint.swift` — `DecoderType` hook, `EmptyCodable`, the protocol every generated endpoint satisfies
-- `/Users/zac/Projects/velos/Endpoints/.claude/worktrees/openapi-endpoint-generation-f58e25/Sources/Endpoints/Endpoint+URLRequest.swift` — repeated parameters, optional headers, single-encoding path contract
-- `/Users/zac/Projects/velos/Endpoints/.claude/worktrees/openapi-endpoint-generation-f58e25/Sources/Endpoints/Extensions/URLSession+Async.swift` (with `URLSession+Endpoints.swift`, `URLSession+Combine.swift`, `Definition+URLResponse.swift`) — pass the `HTTPURLResponse` into decoding
-- `/Users/zac/Projects/velos/Endpoints/.claude/worktrees/openapi-endpoint-generation-f58e25/Sources/Endpoints/ParameterRepresentable.swift` and `PathTemplate.swift` — `MultiValueParameterRepresentable`, RawRepresentable defaults, `Int32`/`Int64`/`UUID`
-- `/Users/zac/Projects/velos/Endpoints/.claude/worktrees/openapi-endpoint-generation-f58e25/.github/workflows/ci.yml` — `swift:6.1`, Examples steps, trait checks
+### Implementation files
+- `Package.swift` — tools 6.1, trait, pins, generator targets in both `#if os(Linux)` branches
+- `Sources/Endpoints/Endpoint.swift` — `DecoderType` hook, `EmptyCodable`, the protocol every generated endpoint satisfies
+- `Sources/Endpoints/Endpoint+URLRequest.swift` — repeated and comma-separated parameters, optional headers, path encoding
+- `Sources/Endpoints/Extensions/URLSession+Async.swift` (with `URLSession+Endpoints.swift`, `URLSession+Combine.swift`, `Definition+URLResponse.swift`) — pass the `HTTPURLResponse` into decoding
+- `Sources/Endpoints/ParameterRepresentable.swift` and `PathTemplate.swift` — `MultiValueParameterRepresentable`, RawRepresentable defaults, `Int32`/`Int64`/`UUID`
+- `.github/workflows/ci.yml` — `swift:6.1`, Examples steps, trait checks

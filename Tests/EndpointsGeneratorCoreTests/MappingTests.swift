@@ -143,13 +143,12 @@ import Testing
         let definitions = [
             "parameters: [{name: ids, in: query, style: spaceDelimited, schema: {type: array, items: {type: string}}}]",
             "parameters: [{name: token, in: header, schema: {type: string, enum: [ok, bad]}}]",
-            "parameters: [{name: ids, in: query, explode: false, schema: {type: array, items: {type: string}}}]",
+            "parameters: [{name: ids, in: query, allowReserved: true, schema: {type: array, items: {type: string}}}]",
             "parameters: [{name: id, in: path, required: true, schema: {type: boolean}}]",
             "parameters: [{name: id, in: query, schema: {type: object, properties: {x: {type: string}}}}]",
             "requestBody: {required: true, content: {multipart/form-data: {schema: {type: object}}}}",
             "requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}",
             "requestBody: {required: true, content: {application/octet-stream: {schema: {type: string}}}}",
-            "servers: [{url: 'https://other.example'}]",
         ]
         for detail in definitions {
             for strict in [true, false] {
@@ -249,6 +248,44 @@ import Testing
                 "/paths/~1test/get/responses/3XX",
             ])
         #expect(result.diagnostics.map(\.line) == [8, 9, 10])
+    }
+
+    @Test func serverSelectionUsesOnlyIncludedOperations() throws {
+        let spec = """
+            openapi: 3.1.0
+            info: {title: Servers, version: 1.0.0}
+            servers: [{url: 'https://root.example'}]
+            paths:
+              /a:
+                get:
+                  operationId: first
+                  responses: {'204': {description: Empty}}
+              /b:
+                servers: [{url: 'https://path.example', description: Other}]
+                get:
+                  operationId: second
+                  responses: {'204': {description: Empty}}
+            """
+        func generate(_ configuration: EndpointsConfiguration) -> GenerationResult {
+            Generator.generate(
+                spec: Data(spec.utf8), configuration: configuration, stem: "Servers",
+                specPath: "Servers.openapi.yaml")
+        }
+        for strict in [true, false] {
+            let conflict = generate(.init(strict: strict))
+            #expect(conflict.hasErrors && conflict.files.isEmpty)
+            let diagnostic = try #require(conflict.diagnostics.first)
+            #expect(conflict.diagnostics.count == 1)
+            #expect(diagnostic.pointer == "/paths/~1b/servers")
+            #expect(diagnostic.message.contains("different server lists"))
+        }
+        let selected = generate(.init(operations: .init(include: ["second"])))
+        #expect(selected.diagnostics.isEmpty)
+        let source = String(decoding: try #require(selected.files.first).bytes, as: UTF8.self)
+        #expect(source.contains("https://path.example") && source.contains("case other"))
+        #expect(!source.contains("https://root.example"))
+        let custom = generate(.init(server: .type("CustomServer")))
+        #expect(custom.diagnostics.isEmpty && custom.files.count == 4)
     }
 
     @Test func serversAndConfigOverride() throws {

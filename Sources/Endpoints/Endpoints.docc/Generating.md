@@ -201,7 +201,11 @@ extension Petstore {
 }
 ```
 
-Optional parameters are optionals that default to `nil`. A query array is sent as repeated keys, such as `tags=cat&tags=small`. An operation with `security: []` declares `static var auth: NoAuth { NoAuth() }`, so it skips the server's authentication.
+Optional query and header parameters default to `nil`. The request omits them when they're `nil`.
+
+Query arrays use `style: form`. By default, `["cat", "small"]` produces `tags=cat&tags=small`. Set `explode: false` in the specification to send `tags=cat,small`. The default encoder escapes commas inside a value, so `["a,b", "c"]` becomes `tags=a%2Cb,c`. Both styles preserve element order, skip nil elements, and omit empty arrays.
+
+An operation with `security: []` declares `static var auth: NoAuth { NoAuth() }`, so it skips the server's authentication.
 
 ### Models
 
@@ -259,7 +263,7 @@ Other string formats, including `date`, are `String`. Query parameters with `dat
 
 ### Enums
 
-String and integer enums are extensible by default. A value the specification doesn't list still decodes, so a server that adds a value doesn't break decoding for the whole response:
+String and integer enums are extensible by default. Unknown raw values still decode. Union matching can use the declared values to distinguish alternatives, as described in “Composed schemas and dictionaries” below.
 
 ```swift
 struct Status: RawRepresentable, Codable, Hashable, Sendable {
@@ -295,6 +299,8 @@ To generate Swift enums that reject unknown values instead, set `enums: .closed`
 
 When an operation has one success response, `Response` is its type, as with `GetPetEndpoint`. A `204` or a response without content is `Void`, and a non-JSON body is `Data`.
 
+A nullable JSON payload becomes an optional, including in a status case or an error response. For example, `anyOf: [{type: string}, {type: 'null'}]` generates `String?`. A nullable `200` can decode as `.ok(nil)` while a `204` decodes as `.noContent`. A single inline nullable object uses a nested `ResponseBody` or `ErrorResponseBody` so the endpoint can declare the optional type alias.
+
 When an operation has several success responses, `Response` is an enum with a case per status code. It decodes from the actual HTTP status:
 
 ```swift
@@ -310,7 +316,7 @@ enum Response: Decodable, Hashable, Sendable {
 
 Case names come from the HTTP reason phrase: `ok`, `created`, `noContent`, `notFound`, and so on. `2XX`, `4XX`, and `5XX` ranges become `success`, `clientError`, and `serverError`, and `default` becomes `defaultResponse`. A code without a registered phrase becomes `status<code>`.
 
-Error responses follow the same rules. One error schema becomes the endpoint's ``Endpoint/ErrorResponse``, as `Problem` does for `GetPetEndpoint`. Several become an `ErrorResponse` enum with a case per status code. Status-tagged types decode with ``HTTPResponseJSONDecoder``, which the generated endpoint selects for you.
+Error responses follow the same rules. One error schema becomes the endpoint's ``Endpoint/ErrorResponse``, as `Problem` does for `GetPetEndpoint`. Several become an `ErrorResponse` enum with a case per status code. Status-tagged types decode with ``HTTPResponseJSONDecoder``, which the generated endpoint selects for you. If no error schema is declared, an empty error body produces a typed error with ``EmptyCodable``.
 
 ### Sending requests
 
@@ -351,6 +357,8 @@ do {
 ```
 
 ### Servers and environments
+
+With `server: .fromSpec`, the generator checks `servers` on the operation first, then the path, then the document. All selected operations share one server type and must resolve to the same ordered server list. If the lists differ, filter the operations, generate separate clients, or explicitly supply a shared server with `.type(...)` or `.environments(...)`.
 
 Each entry in `servers` becomes a case of `Petstore.Environment`, named after its `description`, and the first is the default. A server without a description is named `server1`, `server2`, and so on.
 
@@ -687,7 +695,11 @@ Use original component names and operation IDs, even after a Swift rename. For o
 
 ### Composed schemas and dictionaries
 
-The generator emits untagged `Codable` enums for `oneOf` and `anyOf`. Cases follow schema order starting at `option1`. Decoding `oneOf` requires exactly one decodable alternative. For `anyOf`, multiple matches retain the full JSON value in `.multiple`. This uses Swift decoding behavior and does not evaluate every JSON Schema constraint. A pair of one type and `null` uses optionality where applicable. Optional nullable query and header parameters omit nil values.
+The generator emits untagged `Codable` enums for `oneOf` and `anyOf`. Cases follow schema order starting at `option1`. Decoding `oneOf` requires exactly one match. For `anyOf`, multiple matches retain the full JSON value in `.multiple`.
+
+When alternatives declare different enum values for the same field, the decoder checks that field when choosing a case. For example, two otherwise identical objects with `kind` enums `[cat]` and `[dog]` decode as distinct cases. An unknown tag matches neither. The decoder also checks declared values for alternatives that are themselves enums. Other extensible fields still accept new values.
+
+Matching uses Swift decoding and these enum checks. It does not interpret `discriminator.mapping` or evaluate every JSON Schema constraint. A pair of one type and `null` uses optionality where applicable. Larger unions keep an explicit case for `null`.
 
 Typed `additionalProperties` produce dictionaries. Objects with both declared and additional properties expose the extra keys in `additionalProperties` and encode them alongside the named properties. The named fields take precedence. Free-form objects use `[String: JSONValue]` and unconstrained values use `JSONValue`. Boolean constants use a wrapper that validates the expected literal on decode.
 
@@ -704,16 +716,10 @@ The generator doesn't support these yet:
 - Enums whose values aren't strings or integers, except a single Boolean literal.
 - Request bodies other than a required JSON body, including form, multipart, and binary bodies.
 - Cookie parameters, `querystring` parameters, and parameters that use `content`.
-- Object parameters, and query arrays that aren't exploded `form` style.
+- Object parameters, query styles other than `form`, and `allowReserved: true`.
 - `OPTIONS`, `TRACE`, and `QUERY` operations.
-- `servers` declared on an operation or path.
 - Operations without a success or `default` response.
 
 Some problems are errors even with `strict: false`: OpenAPI 2.0 documents, references to other files, invalid or relative server URLs, and naming errors such as collisions.
 
 Response headers aren't generated. Redirect responses (`3xx`) are ignored with a note.
-
-### Known issues
-
-- An optional header parameter generates a property that fails with ``EndpointError/invalidHeader(named:type:)`` when the request is built. Required header parameters work.
-- When an endpoint declares no error responses and the server returns an error with an empty body, the request fails with ``EndpointTaskError/errorResponseParseError(httpResponse:data:error:)`` rather than ``EndpointTaskError/errorResponse(httpResponse:response:)``.

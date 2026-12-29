@@ -36,6 +36,7 @@ extension Endpoint {
 
         var urlQueryItems: [URLQueryItem] = []
         var bodyFormItems: [URLQueryItem] = []
+        var commaSeparated: [(index: Int, values: [String])] = []
 
         for item in Self.definition.parameters {
 
@@ -72,6 +73,9 @@ extension Endpoint {
                     : EndpointError.invalidForm(named: name, type: type(of: value))
             }
 
+            if isQuery, let list = value as? CommaSeparatedQuery, !list.values.isEmpty {
+                commaSeparated.append((urlQueryItems.count, list.values))
+            }
             for encodedValue in encodedValues {
                 let item = URLQueryItem(name: name, value: encodedValue)
                 if isQuery {
@@ -88,7 +92,18 @@ extension Endpoint {
 
         switch Self.queryEncodingStrategy {
         case .default:
-            break
+            // Escape data commas separately from the literal delimiters. A custom
+            // encoder instead receives the joined value and owns its escaping.
+            if !commaSeparated.isEmpty, var items = components.percentEncodedQueryItems {
+                let unreserved = CharacterSet(charactersIn:
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+                for (index, values) in commaSeparated {
+                    items[index].value = values.map {
+                        $0.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+                    }.joined(separator: ",")
+                }
+                components.percentEncodedQueryItems = items
+            }
         case .custom(let encode):
             components.percentEncodedQuery = urlQueryItems
                 .compactMap(encode)

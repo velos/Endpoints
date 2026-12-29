@@ -59,6 +59,7 @@ To generate endpoints from an OpenAPI document instead of writing them, see <doc
 - ``Parameter``
 - ``ParameterRepresentable``
 - ``MultiValueParameterRepresentable``
+- ``CommaSeparatedQuery``
 - ``QueryEncodingStrategy``
 - ``Header``
 - ``HeaderField``

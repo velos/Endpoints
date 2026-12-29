@@ -23,10 +23,11 @@ extension Rendering {
         writer.indent()
         writer.line("let container = try decoder.singleValueContainer()")
         writer.line("var matches: [Self] = []")
+        let checks = enumChecks(for: variants)
         for (index, variant) in variants.enumerated() {
             let name = "option\(index + 1)"
             if let variant {
-                writer.line("if let value = try? container.decode(\(variant.swift).self) {")
+                writer.line("if let value = try? container.decode(\(variant.swift).self)\(checks[index]) {")
                 writer.indent()
                 writer.line("matches.append(.\(name)(value))")
                 writer.outdent()
@@ -74,6 +75,45 @@ extension Rendering {
         writer.line("}")
         writer.outdent()
         writer.line("}")
+    }
+
+    /// An extensible enum accepts any raw value. Only constrain it when matching
+    /// a union alternative, leaving unrelated fields and standalone models open.
+    private func enumChecks(for variants: [TypeRef?]) -> [String] {
+        func resolve(_ type: TypeRef) -> TypeDecl? {
+            guard case .named(let name) = type.unwrapped, let declaration = declarations[name]
+            else { return nil }
+            if case .alias(let target) = declaration.kind { return resolve(target) }
+            return declaration
+        }
+
+        let alternatives = variants.map { $0.flatMap(resolve) }
+        var domains: [[UInt8]: Set<Set<String>>] = [:]
+        for alternative in alternatives {
+            for field in alternative?.properties ?? [] where !field.deprecated {
+                guard let tag = resolve(field.type), case .openEnum = tag.kind else { continue }
+                domains[Array(field.wire.utf8), default: []].insert(Set(tag.values.map(\.raw)))
+            }
+        }
+        return zip(variants, alternatives).map { type, alternative in
+            guard let type, let alternative else { return "" }
+            if case .openEnum = alternative.kind {
+                return ", \(type.swift).knownValues.contains(value)"
+            }
+            var checks = ""
+            for field in alternative.properties where !field.deprecated {
+                guard let sets = domains[Array(field.wire.utf8)], sets.count > 1,
+                    case .openEnum = resolve(field.type)?.kind
+                else { continue }
+                let contains = "\(field.type.unwrapped.swift).knownValues.contains"
+                if case .optional = field.type {
+                    checks += ", value.\(field.name).map(\(contains)) ?? true"
+                } else {
+                    checks += ", \(contains)(value.\(field.name))"
+                }
+            }
+            return checks
+        }
     }
 
     func booleanLiteral(_ name: String, value: Bool, _ writer: inout CodeWriter) {
