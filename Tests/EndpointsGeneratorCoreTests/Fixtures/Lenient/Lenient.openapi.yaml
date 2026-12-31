@@ -1,0 +1,38 @@
+openapi: 3.1.0
+info: {title: Skipped constructs, version: 1.0.0}
+servers: [{url: 'https://example.com', description: Production}]
+paths:
+  /rates:
+    get:
+      operationId: listRates
+      parameters:
+        - {name: rate, in: query, schema: {$ref: '#/components/schemas/Rate'}}
+        - {name: rates, in: query, schema: {type: array, items: {$ref: '#/components/schemas/Rate'}}}
+        - {name: page, in: query, schema: {type: integer}}
+      responses: {'204': {description: Empty}}
+  /required-rates:
+    get:
+      operationId: listRequiredRates
+      parameters:
+        - {name: rate, in: query, required: true, schema: {$ref: '#/components/schemas/Rate'}}
+      responses: {'204': {description: Empty}}
+  /rates/{rate}:
+    get:
+      operationId: getRate
+      parameters:
+        - {name: rate, in: path, required: true, schema: {$ref: '#/components/schemas/Rate'}}
+      responses: {'204': {description: Empty}}
+components:
+  schemas:
+    Rate: {type: number, enum: [1.5, 2.5]}
+    OpenRecord:
+      type: object
+      properties:
+        merged: {allOf: [{type: object, properties: {id: {type: string}}}]}
+      additionalProperties: true
+    TypedRecord:
+      type: object
+      properties:
+        name: {type: string}
+        merged: {allOf: [{type: object, properties: {id: {type: string}}}]}
+      additionalProperties: {type: string}
