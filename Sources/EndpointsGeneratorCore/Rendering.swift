@@ -23,8 +23,13 @@ struct Rendering {
         var defaultValue: String?
         var storageName: String?
 
+        /// The name the initializer body reads. Differs from the label only when the
+        /// label would shadow the instance.
+        var localName: String?
+
         var signature: String {
-            name + ": " + type + (defaultValue.map { " = " + $0 } ?? "")
+            name + (localName.map { " " + $0 } ?? "") + ": " + type
+                + (defaultValue.map { " = " + $0 } ?? "")
         }
     }
 
@@ -235,10 +240,12 @@ struct Rendering {
         let customCoding = declaration.additionalProperties != nil || declaration.properties.contains {
             $0.presence == .requiredNullable || $0.deprecated
         }
-        if customCoding
-            || declaration.properties.contains(where: {
-                !wireEqual($0.name.replacingOccurrences(of: "`", with: ""), $0.wire)
-            })
+        // An enum without cases can't have a raw type.
+        if !declaration.properties.isEmpty
+            && (customCoding
+                || declaration.properties.contains(where: {
+                    !wireEqual($0.name.replacingOccurrences(of: "`", with: ""), $0.wire)
+                }))
         {
             writer.line()
             writer.line("private enum CodingKeys: String, CodingKey {")
@@ -263,7 +270,9 @@ struct Rendering {
         writer.line()
         writer.line("\(access)init(from decoder: any Decoder) throws {")
         writer.indent()
-        writer.line("let container = try decoder.container(keyedBy: CodingKeys.self)")
+        if !properties.isEmpty {
+            writer.line("let container = try decoder.container(keyedBy: CodingKeys.self)")
+        }
         for property in properties {
             let type = property.presence == .optional ? property.type.unwrapped : property.type
             let method = property.presence == .optional ? "decodeIfPresent" : "decode"
@@ -274,7 +283,9 @@ struct Rendering {
         if let extra = declaration.additionalProperties {
             writer.line("let extras = try decoder.container(keyedBy: \(namespace).JSONCoding.Key.self)")
             writer.line("self.additionalProperties = [:]")
-            writer.line("for key in extras.allKeys where CodingKeys(rawValue: key.stringValue) == nil {")
+            let isExtra =
+                properties.isEmpty ? "" : " where CodingKeys(rawValue: key.stringValue) == nil"
+            writer.line("for key in extras.allKeys\(isExtra) {")
             writer.indent()
             writer.line("let value = try extras.decode(\(extra.swift).self, forKey: key)")
             writer.line("self.additionalProperties.updateValue(value, forKey: key.stringValue)")
@@ -286,15 +297,18 @@ struct Rendering {
         writer.line()
         writer.line("\(access)func encode(to encoder: any Encoder) throws {")
         writer.indent()
-        writer.line("var container = encoder.container(keyedBy: CodingKeys.self)")
+        if !properties.isEmpty {
+            writer.line("var container = encoder.container(keyedBy: CodingKeys.self)")
+        }
         for property in properties {
             let method = property.presence == .optional ? "encodeIfPresent" : "encode"
             writer.line(
-                "try container.\(method)(\(property.storageName), forKey: .\(property.name))")
+                "try container.\(method)(self.\(property.storageName), forKey: .\(property.name))")
         }
         if declaration.additionalProperties != nil {
             writer.line("var extras = encoder.container(keyedBy: \(namespace).JSONCoding.Key.self)")
-            writer.line("for (key, value) in self.additionalProperties where CodingKeys(rawValue: key) == nil {")
+            let isExtra = properties.isEmpty ? "" : " where CodingKeys(rawValue: key) == nil"
+            writer.line("for (key, value) in self.additionalProperties\(isExtra) {")
             writer.indent()
             writer.line("try extras.encode(value, forKey: .init(stringValue: key))")
             writer.outdent()
@@ -331,6 +345,15 @@ struct Rendering {
             writer.line("\(access)init() {}")
             return
         }
+        // A parameter named `self` hides the instance the body assigns to.
+        let arguments = arguments.map { argument in
+            guard argument.name == "`self`" else { return argument }
+            var argument = argument
+            var localName = "selfValue"
+            while arguments.contains(where: { $0.name == localName }) { localName = "_" + localName }
+            argument.localName = localName
+            return argument
+        }
         let signature =
             access + "init(" + arguments.map(\.signature).joined(separator: ", ") + ") {"
         // Names and type spellings are ASCII. Counting UTF-8 bytes makes this
@@ -348,7 +371,8 @@ struct Rendering {
         }
         writer.indent()
         for argument in arguments {
-            writer.line("self.\(argument.storageName ?? argument.name) = \(argument.name)")
+            writer.line(
+                "self.\(argument.storageName ?? argument.name) = \(argument.localName ?? argument.name)")
         }
         writer.outdent()
         writer.line("}")
@@ -482,7 +506,7 @@ struct Rendering {
             switch segment {
             case .literal(let literal): result += swiftLiteral(literal).dropFirst().dropLast()
             case .parameter(let parameter):
-                result += computed ? "\\(\(parameter).pathSafe)" : "\\(path: \\.\(parameter))"
+                result += computed ? "\\(self.\(parameter).pathSafe)" : "\\(path: \\.\(parameter))"
             }
         }
         return result + "\""

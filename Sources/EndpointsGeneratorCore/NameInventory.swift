@@ -139,7 +139,8 @@ struct NameInventory {
     let config: Configuration
     var requests: [NameRequest] = []
     private(set) var serverLists: [Located<[OpenAPI.Server]>] = []
-    private var targets: Set<NameTarget> = []
+    /// The index in `requests` of each target.
+    private var targets: [NameTarget: Int] = [:]
     private var selectionID: String?
     private var selectionRoute: String?
     private struct OperationSource {
@@ -157,8 +158,9 @@ struct NameInventory {
         self.document = document
         self.source = source
         self.config = config
+        lookup = ComponentLookup(components: document.components)
     }
-    var lookup: ComponentLookup { ComponentLookup(components: document.components) }
+    let lookup: ComponentLookup
 
     mutating func specName(at pointer: String) -> String? {
         guard let node = source.node(at: pointer + "/x-swift-name") else { return nil }
@@ -178,7 +180,8 @@ struct NameInventory {
         _ target: NameTarget, _ wire: String, _ pointer: String, spec: String? = nil,
         aliases: [NameTarget] = []
     ) {
-        guard targets.insert(target).inserted else { return }
+        guard targets[target] == nil else { return }
+        targets[target] = requests.count
         requests.append(
             NameRequest(
                 target: target, wireName: wire, specName: spec, pointer: pointer,
@@ -403,9 +406,7 @@ struct NameInventory {
                 }
                 add(.enumCase(wire, in: id), wire, pointer + "/enum/\(i)", spec: names?[i])
                 if case .integer = schema.value, let integer = value.value as? Int {
-                    if let index = requests.firstIndex(where: {
-                        $0.target == .enumCase(wire, in: id)
-                    }) {
+                    if let index = targets[.enumCase(wire, in: id)] {
                         requests[index].integerName =
                             integer < 0 ? "valueMinus" + wire.dropFirst() : "value" + wire
                     }

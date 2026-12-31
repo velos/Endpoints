@@ -39,7 +39,7 @@ enum Loader {
         // Scan before decoding/lookup. No external reference loader is ever invoked.
         func scan(_ node: Node, _ pointer: String) {
             if let mapping = node.mapping {
-                var seen: [String] = []
+                var seen: Set<[UInt8]> = []
                 for pair in mapping {
                     guard let key = pair.key.string else {
                         diagnostics.append(
@@ -47,11 +47,10 @@ enum Loader {
                         continue
                     }
                     let child = pointer + "/" + pointerPart(key)
-                    if seen.contains(where: { wireEqual($0, key) }) {
+                    if !seen.insert(Array(key.utf8)).inserted {
                         diagnostics.append(
                             source.diagnostic("Duplicate object key '\(key)'", child))
                     }
-                    seen.append(key)
                     if key == "$ref", let reference = pair.value.string, !reference.hasPrefix("#/")
                     {
                         diagnostics.append(

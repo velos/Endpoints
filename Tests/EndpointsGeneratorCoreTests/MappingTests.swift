@@ -1,6 +1,7 @@
 import EndpointsGeneratorConfig
 import Foundation
 import Testing
+import Yams
 
 @testable import EndpointsGeneratorCore
 
@@ -110,6 +111,30 @@ import Testing
                     $0.severity == .warning && $0.message.hasPrefix("Unsupported:")
                 })
         }
+    }
+
+    @Test func skippedSchemasLeaveNoReferences() throws {
+        let result = try generation("Lenient")
+        #expect(!result.hasErrors)
+        let swift = result.files.map { String(decoding: $0.bytes, as: UTF8.self) }.joined()
+        #expect(!swift.contains("Lenient.Rate"))
+        #expect(swift.contains("struct ListRatesEndpoint") && swift.contains("struct OpenRecord"))
+        // A required input can't be dropped, and a typed record can't hold a skipped property.
+        #expect(!swift.contains("ListRequiredRatesEndpoint") && !swift.contains("GetRateEndpoint"))
+        #expect(!swift.contains("struct TypedRecord"))
+    }
+
+    @Test func pointersResolveByBytesAndLocateTheClosestKey() throws {
+        let yaml = "a/b:\n  x~y: [1, {z: 2}]\n\u{e9}: composed\n"
+        let root = try #require(try compose(yaml: yaml))
+        let source = Source(path: "Test.yaml", root: root)
+        #expect(source.node(at: "/a~1b/x~0y/1/z")?.int == 2)
+        #expect(source.node(at: "/\u{e9}")?.string == "composed")
+        #expect(source.node(at: "/e\u{301}") == nil)
+        #expect(source.node(at: "/a~1b/x~0y/2") == nil && source.node(at: "/a~1b/x~0y/-1") == nil)
+        #expect(source.node(at: "/a~1b/missing/z") == nil)
+        #expect(source.diagnostic("Missing", "/a~1b/x~0y/1/other/deeper").line == 2)
+        #expect(source.diagnostic("Key", "/\u{e9}").line == 3)
     }
 
     @Test func externalReferencesAndReservedNamesAreAlwaysErrors() throws {

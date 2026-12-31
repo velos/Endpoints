@@ -369,7 +369,7 @@ The [API documentation](https://swiftpackageindex.com/velos/Endpoints/documentat
 
 - **Update to Swift 6.1.** The package now declares traits, which need Swift 6.1 tools.
 - **Remove your own parameter conformances for `UUID`, `Int32`, and `Int64`.** Endpoints now conforms these to `ParameterRepresentable` and `PathRepresentable`. If you added a conformance yourself, Swift warns that it was already stated in `Endpoints`, and requests use the library's version. A `UUID` is sent as `uuidString` (uppercase). If your server needs lowercase, store the value as a `String`.
-- **Opt out of the generator's dependencies if you don't use it.** On SwiftPM 6.2 and later, `.package(url: "https://github.com/velos/Endpoints.git", from: "0.6.0", traits: [])` skips fetching OpenAPIKit and Yams. Without it, they're fetched but only built when you use the generator plugin.
+- **Opt out of the generator's dependencies if you don't use it.** On SwiftPM 6.2 and later, `.package(url: "https://github.com/velos/Endpoints.git", from: "0.6.0", traits: [])` skips fetching OpenAPIKit and Yams. Without it, they're fetched but only built when you use the generator plugin. If your app also uses them, it needs Yams 6.0 or later and OpenAPIKit 6.4 or later, below 7.0.
 
 ## Migrating from 0.4
 

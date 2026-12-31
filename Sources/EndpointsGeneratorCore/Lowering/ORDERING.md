@@ -2,7 +2,8 @@
 
 The IR contains only value types and arrays. Its renderer never enumerates a
 Dictionary or Set. String comparisons use UTF-8 lexicographic ordering, not
-Unicode collation or locale. Parser pins are part of generator version 0.1.0.
+Unicode collation or locale. The resolved parser versions are part of the
+determinism tuple.
 
 | Source | Handling |
 | --- | --- |

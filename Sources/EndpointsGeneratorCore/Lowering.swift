@@ -17,11 +17,8 @@ struct Lowering {
     let resolutions: NameResolutions
     var serverLists: [Located<[OpenAPI.Server]>] = []
     var diagnostics: [Diagnostic] = []
-    struct ComponentName {
-        let original: String
-        let swift: String
-    }
-    var componentNames: [ComponentName] = []
+    /// Swift names by the UTF-8 bytes of the component name.
+    private(set) var componentNames: [[UInt8]: String] = [:]
     var componentGraph: ComponentGraph?
     var usedOverrides: Set<TypeID> = []
 
@@ -30,7 +27,22 @@ struct Lowering {
         usedOverrides.insert(id)
         return override
     }
-    var lookup: ComponentLookup { ComponentLookup(components: document.components) }
+    let lookup: ComponentLookup
+
+    init(
+        document: OpenAPI.Document, source: Source, configSource: Source, config: Configuration,
+        namespace: String, resolutions: NameResolutions,
+        serverLists: [Located<[OpenAPI.Server]>] = []
+    ) {
+        self.document = document
+        self.source = source
+        self.configSource = configSource
+        self.config = config
+        self.namespace = namespace
+        self.resolutions = resolutions
+        self.serverLists = serverLists
+        lookup = ComponentLookup(components: document.components)
+    }
 
     mutating func report(_ error: Error, at pointer: String) {
         if let error = error as? Unsupported {
@@ -84,16 +96,13 @@ struct Lowering {
                 try names.claim(
                     name, original: original, hint: renameHint(.type(.component(original))),
                     target: .type(.component(original)))
-                componentNames.append(ComponentName(original: original, swift: name))
+                componentNames[Array(original.utf8)] = name
             } catch { report(error, at: sourcePointer) }
         }
         for (key, schema) in document.components.schemas {
             let original = key.rawValue
             let sourcePointer = "/components/schemas/" + pointerPart(key.rawValue)
-            guard
-                let name = componentNames.first(where: { wireEqual($0.original, original) })?
-                    .swift
-            else { continue }
+            guard let name = componentNames[Array(original.utf8)] else { continue }
             do {
                 var declaration = try declaration(
                     schema, name: name, path: namespace + "." + name,
@@ -151,8 +160,8 @@ struct Lowering {
         var removed = true
         while removed {
             removed = false
-            let available = module.schemas.map { namespace + "." + $0.name }
-            let endpointNames = module.endpoints.map { namespace + "." + $0.name }
+            let available = Set(module.schemas.map { namespace + "." + $0.name })
+            let endpointNames = Set(module.endpoints.map { namespace + "." + $0.name })
             func missing(_ type: TypeRef) -> Bool {
                 switch type {
                 case .array(let propertyType), .optional(let propertyType), .dictionary(let propertyType):
@@ -180,8 +189,29 @@ struct Lowering {
                 }
                 return false
             }
+            for index in module.endpoints.indices {
+                let operation = module.endpoints[index]
+                func dropping(_ parameters: [Property]) -> [Property] {
+                    parameters.filter { parameter in
+                        guard parameter.presence == .optional, missing(parameter.type) else {
+                            return true
+                        }
+                        diagnostics.append(
+                            source.diagnostic(
+                                "Unsupported: parameter '\(parameter.wire)' of operation "
+                                    + "'\(operation.name)' depends on a skipped schema",
+                                operation.pointer, config.strict ? .error : .warning))
+                        return false
+                    }
+                }
+                module.endpoints[index].queryParams = dropping(operation.queryParams)
+                module.endpoints[index].headerParams = dropping(operation.headerParams)
+            }
             module.endpoints.removeAll { operation in
-                if missing(operation.response) || operation.errorResponse.map(missing) == true
+                let parameters =
+                    operation.pathParams + operation.queryParams + operation.headerParams
+                if parameters.contains(where: { missing($0.type) })
+                    || missing(operation.response) || operation.errorResponse.map(missing) == true
                     || operation.body.map(missing) == true
                     || operation.nested.contains(where: invalid)
                 {
@@ -387,8 +417,7 @@ struct Lowering {
             return .named(path + "." + name)
         case .reference(let reference, _):
             guard let original = reference.name,
-                let name = componentNames.first(where: { wireEqual($0.original, original) })?
-                    .swift
+                let name = componentNames[Array(original.utf8)]
             else {
                 throw NameError(
                     "Unknown or invalid component reference; use a named schema in components.schemas"
@@ -562,6 +591,11 @@ struct Lowering {
                 } catch let error as Unsupported {
                     // An omitted required field would make every encoded request incomplete.
                     if property.required { throw error }
+                    // An unnamed key is decoded as an additional property. Only untyped
+                    // values can hold it; a typed record would reject the whole payload.
+                    if let additional = declaration.additionalProperties, additional != .json {
+                        throw error
+                    }
                     report(error, at: sourcePointer)
                 } catch { report(error, at: sourcePointer) }
             }

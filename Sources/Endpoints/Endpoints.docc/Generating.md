@@ -8,7 +8,7 @@ Add `Petstore.openapi.yaml` to a target and apply the `EndpointsGeneratorPlugin`
 
 The generator reads OpenAPI 3.0, 3.1, and 3.2 documents in YAML or JSON. Generated files aren't added to your source tree. They live in the build directory and are compiled into the target.
 
-The output is deterministic. The same specification, configuration file, and generator version produce byte-identical files on every machine, so generated code doesn't change between developers or between a laptop and CI.
+The output is deterministic. The same specification, configuration file, and package versions produce byte-identical files on every machine. Commit `Package.resolved` so generated code doesn't change between developers or between a laptop and CI.
 
 ## Setup
 
@@ -63,7 +63,7 @@ An app that only uses the runtime can turn the trait off:
 .package(url: "https://github.com/velos/Endpoints.git", from: "0.6.0", traits: [])
 ```
 
-On SwiftPM 6.2 and later, OpenAPIKit and Yams are then not fetched. On SwiftPM 6.1 they're fetched but not built. In Xcode, turn the trait off in the package dependency's editor. If you use the plugin with the trait off, the build fails and asks you to enable the `OpenAPIGenerator` trait.
+On SwiftPM 6.2 and later, OpenAPIKit and Yams are then not fetched. On SwiftPM 6.1 they're fetched but not built, so their versions still have to be compatible with your other dependencies. Endpoints accepts Yams 6.0 or later and OpenAPIKit 6.4 or later, below 7.0. In Xcode, turn the trait off in the package dependency's editor. If you use the plugin with the trait off, the build fails and asks you to enable the `OpenAPIGenerator` trait.
 
 ### Naming the specification
 
@@ -665,7 +665,7 @@ The plugin itself reports specification files with invalid names, stems that cla
 
 The generator runs on macOS, in SwiftPM and Xcode, and on Linux. The code it generates has the same requirements as the rest of Endpoints. For iOS, tvOS, and watchOS builds, the configuration file is compiled for the Mac that runs the build.
 
-SwiftPM skips the generate step when the specification and configuration haven't changed. Xcode runs it on every build. That run reuses the compiled configuration, takes a fraction of a second, and leaves the generated files untouched, so nothing is recompiled.
+SwiftPM skips the generate step when the specification and configuration haven't changed. Xcode runs it on every build. That run reuses the compiled configuration and leaves the generated files untouched, so nothing is recompiled. It takes a fraction of a second for a small specification, and grows with the specification's size: expect several seconds in a debug build for one of a few hundred kilobytes.
 
 The generator hasn't yet been verified with Xcode Cloud, custom toolchains, or cross-compilation.
 
@@ -707,7 +707,7 @@ Use `.inline(.variant(index: 0, of: "Problem"))` to name the first inline altern
 
 ### Unsupported constructs
 
-A construct the generator doesn't support yet is reported as "Unsupported". By default that's an error. With `strict: false`, it's a warning, and the generator skips the construct, which is a property, a parameter, or an operation, along with anything that depends on it.
+A construct the generator doesn't support yet is reported as "Unsupported". By default that's an error. With `strict: false`, it's a warning, and the generator skips the construct, which is a property, a parameter, or an operation, along with anything that depends on it. In an object that also allows additional properties, a skipped property is kept in `additionalProperties` if those are untyped. If they have a type, the whole schema is skipped, because the skipped property's value might not match it.
 
 The generator doesn't support these yet:
 

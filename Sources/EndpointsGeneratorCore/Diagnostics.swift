@@ -31,47 +31,76 @@ public struct Diagnostic: Equatable, Sendable {
 }
 
 func pointerPart(_ value: String) -> String {
-    value.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(of: "/", with: "~1")
+    guard value.utf8.contains(where: { $0 == UInt8(ascii: "~") || $0 == UInt8(ascii: "/") })
+    else { return value }
+    return value.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(of: "/", with: "~1")
+}
+
+private func unescapedPointerPart(_ part: Substring) -> String {
+    guard part.utf8.contains(UInt8(ascii: "~")) else { return String(part) }
+    return part.replacingOccurrences(of: "~1", with: "/").replacingOccurrences(of: "~0", with: "~")
+}
+
+/// A document node whose children are indexed the first time they're looked up, so
+/// resolving a pointer doesn't rescan every sibling. Keys compare as UTF-8 bytes.
+private final class IndexedNode {
+    let key: Node?
+    let value: Node
+    private lazy var members: [[UInt8]: IndexedNode] = {
+        var members: [[UInt8]: IndexedNode] = [:]
+        for pair in value.mapping ?? [:] {
+            guard let name = pair.key.string.map({ Array($0.utf8) }), members[name] == nil
+            else { continue }
+            members[name] = IndexedNode(key: pair.key, value: pair.value)
+        }
+        return members
+    }()
+    private lazy var elements: [IndexedNode] = (value.sequence ?? []).map {
+        IndexedNode(key: nil, value: $0)
+    }
+
+    init(key: Node?, value: Node) {
+        self.key = key
+        self.value = value
+    }
+
+    func child(_ name: String) -> IndexedNode? {
+        if value.mapping != nil { return members[Array(name.utf8)] }
+        guard value.sequence != nil, let index = Int(name), elements.indices.contains(index)
+        else { return nil }
+        return elements[index]
+    }
 }
 
 struct Source {
     let path: String
     let root: Node?
-    var swiftText: String? = nil
-    func node(at pointer: String) -> Node? {
-        var node = root
+    var swiftText: String?
+    private let index: IndexedNode?
+
+    init(path: String, root: Node?, swiftText: String? = nil) {
+        self.path = path
+        self.root = root
+        self.swiftText = swiftText
+        index = root.map { IndexedNode(key: nil, value: $0) }
+    }
+
+    private func indexedNode(at pointer: String) -> IndexedNode? {
+        var node = index
         for part in pointer.split(separator: "/", omittingEmptySubsequences: false).dropFirst() {
-            let key = String(part).replacingOccurrences(of: "~1", with: "/")
-                .replacingOccurrences(of: "~0", with: "~")
-            if let mapping = node?.mapping {
-                node =
-                    mapping.first(where: { $0.key.string.map { wireEqual($0, key) } == true })?
-                    .value
-            } else if let sequence = node?.sequence, let index = Int(key), index >= 0,
-                index < sequence.count
-            {
-                node = sequence[index]
-            } else {
-                return nil
-            }
+            node = node?.child(unescapedPointerPart(part))
+            if node == nil { return nil }
         }
         return node
     }
+
+    func node(at pointer: String) -> Node? { indexedNode(at: pointer)?.value }
     /// The pointer identifies a value, but the source diagnostic belongs on its
     /// authored mapping key. For a missing field, fall back to the closest parent.
     private func keyNode(at pointer: String) -> Node? {
         guard let separator = pointer.lastIndex(of: "/") else { return root }
-        let parent = String(pointer[..<separator])
-        let escaped = String(pointer[pointer.index(after: separator)...])
-        let key = escaped.replacingOccurrences(of: "~1", with: "/").replacingOccurrences(
-            of: "~0", with: "~")
-        if let mapping = node(at: parent)?.mapping,
-            let pair = mapping.first(where: { $0.key.string.map { wireEqual($0, key) } == true }
-            )
-        {
-            return pair.key
-        }
-        return node(at: pointer) ?? keyNode(at: parent)
+        if let node = indexedNode(at: pointer) { return node.key ?? node.value }
+        return keyNode(at: String(pointer[..<separator]))
     }
 
     /// Prefer a complete target on one line, then its leading wire value, then any value.

@@ -12,6 +12,26 @@ struct Located<Value> {
 /// component's source pointer rather than the location of the referring object.
 struct ComponentLookup {
     let components: OpenAPI.Components
+    private let index = Index()
+
+    /// Entries by component section, then by UTF-8 name. Each section is indexed on first use.
+    private final class Index {
+        var sections: [String: Any] = [:]
+
+        func value<Value>(
+            named name: String, section: String,
+            entries: () -> OpenAPI.ComponentDictionary<Value>
+        ) -> Value? {
+            let key = Array(name.utf8)
+            if let known = sections[section] as? [[UInt8]: Value] { return known[key] }
+            var values: [[UInt8]: Value] = [:]
+            for (component, value) in entries() { values[Array(component.rawValue.utf8)] = value }
+            sections[section] = values
+            return values[key]
+        }
+    }
+
+    init(components: OpenAPI.Components) { self.components = components }
 
     func resolve<Value: ComponentDictionaryLocatable>(
         _ input: Either<OpenAPI.Reference<Value>, Value>,
@@ -28,16 +48,16 @@ struct ComponentLookup {
             switch Value.openAPIComponentsKeyPath {
             case .a(let keyPath):
                 guard
-                    let value = components[keyPath: keyPath].first(where: {
-                        wireEqual($0.key.rawValue, name)
-                    })?.value
+                    let value = index.value(
+                        named: name, section: Value.openAPIComponentsKey,
+                        entries: { components[keyPath: keyPath] })
                 else { throw NameError("Unknown component reference '\(name)'") }
                 current = .b(value)
             case .b(let keyPath):
                 guard
-                    let value = components[keyPath: keyPath].first(where: {
-                        wireEqual($0.key.rawValue, name)
-                    })?.value
+                    let value = index.value(
+                        named: name, section: Value.openAPIComponentsKey,
+                        entries: { components[keyPath: keyPath] })
                 else { throw NameError("Unknown component reference '\(name)'") }
                 current = value
             }
@@ -57,8 +77,9 @@ struct ComponentLookup {
 
     func schema(named name: String) throws -> JSONSchema {
         guard
-            let schema = components.schemas.first(where: { wireEqual($0.key.rawValue, name) })?
-                .value
+            let schema = index.value(
+                named: name, section: JSONSchema.openAPIComponentsKey,
+                entries: { components.schemas })
         else { throw NameError("Unknown component reference '\(name)'") }
         return schema
     }

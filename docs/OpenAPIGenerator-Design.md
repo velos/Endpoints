@@ -10,8 +10,8 @@ The generator supports untagged `oneOf` and `anyOf`, nullable responses, diction
 
 | Topic | Decision | One-line reason |
 |---|---|---|
-| Parser | OpenAPIKit **exact `6.4.0`** (`OpenAPIKit`, `OpenAPIKit30`, `OpenAPIKitCompat`), `traits: []` | Latest 6.x; 7.0.0 needs Swift 6.2; supports OAS 3.0/3.1/3.2; opting out of `ExternalLoading` removes the external-loading path and its build cost. |
-| YAML/JSON loading | Yams **exact `6.2.2`**, used for both `.yaml` and `.json` | Yams preserves key order (Foundation's `JSONDecoder.allKeys` order isn't guaranteed); an exact pin keeps the parser inside the determinism tuple. |
+| Parser | OpenAPIKit **`6.4.0..<7.0.0`** (`OpenAPIKit`, `OpenAPIKit30`, `OpenAPIKitCompat`), `traits: []` | Latest 6.x; 7.0.0 needs Swift 6.2; supports OAS 3.0/3.1/3.2; opting out of `ExternalLoading` removes the external-loading path and its build cost. |
+| YAML/JSON loading | Yams **`6.0.0..<7.0.0`**, used for both `.yaml` and `.json` | Yams preserves key order (Foundation's `JSONDecoder.allKeys` order isn't guaranteed); the resolved version is part of the determinism tuple (§1). |
 | swift-tools-version | **6.1**; Linux CI `swift:6.1`; a macOS job on SwiftPM ≥ 6.2 | OpenAPIKit's manifest is tools 6.1, so 6.1 is the floor regardless; 6.1 is also needed for `traits:`. |
 | Package trait | **`OpenAPIGenerator`, enabled by default**, guards Core's dependencies on OpenAPIKit and Yams | Plugin users (including Xcode projects) need no opt-in; runtime-only consumers on SwiftPM ≥ 6.2 can write `traits: []` and never fetch OpenAPIKit/Yams (verified in SwiftPM source, §2.2). Adding it now, not later, breaks nobody. |
 | Response contract | New additive runtime hook: `DecoderType.decode(_:from:response:)` with a default, `HTTPResponseJSONDecoder`, `CodingUserInfoKey.httpStatusCode`/`.httpHeaders` | Status-tagged `Response`/`ErrorResponse` unions dispatch on the real status, not structural guessing; `200: Pet` + `204` becomes exact. |
@@ -28,7 +28,7 @@ The generator supports untagged `oneOf` and `anyOf`, nullable responses, diction
 
 | # | Finding | Disposition | Reason / where |
 |---|---|---|---|
-| 1 | Determinism tuple omits stem; Yams unpinned | **Accept.** Tuple is (spec bytes, config bytes, stem, generator version); Yams `exact: "6.2.2"`. | §1. Relaxing either pin requires a revised guarantee and a generator minor bump. |
+| 1 | Determinism tuple omits stem; Yams unpinned | **Accept.** Tuple is (spec bytes, config bytes, stem, generator version); Yams `exact: "6.2.2"`. **Revised in generator 0.2.0:** both pins are ranges and the resolved parser versions joined the tuple. | §1, §10 item 7. |
 | 2 | Ordering gaps; tie-breakers; Foundation-normalised URLs; Unicode classification | **Accept.** Ordering audit moves to Phase 2 with an enumerated list of unordered sources; tie-breakers specified; URLs emitted from the spec string; identifier characters are ASCII-only by policy. Goldens are evidence, the rules are the guarantee. | §1, §5.1, §5.7, §5.8 |
 | 3 | Response contract loses status/headers | **Accept.** Additive runtime hook (§6.1); status-tagged unions with HTTP reason-phrase case names; `200`+`204` handled; request media type preserved via fixed `Content-Type` header. | §5.5, §6.1 |
 | 4 | Presence/nullability, readOnly/writeOnly, allOf, oneOf, strict default | **Accept with one modification.** Required-nullable gets custom Codable; optional-nullable collapses to `T?` (permanent, documented, no tri-state type); required readOnly/writeOnly → optional; conflicting `allOf` → error; untagged unions only when members are distinguishable by JSON kind, otherwise error; `strict: true` default. | §4, §5.6 |
@@ -49,7 +49,7 @@ The generator supports untagged `oneOf` and `anyOf`, nullable responses, diction
 
 ## 1. Determinism: definition and rules
 
-**Definition.** For a fixed tuple **(spec bytes, config bytes, stem, generator version)** — where the stem is the logical name passed on the command line and derived by the plugin from the spec file name — `endpoints-generate` writes byte-identical files on every machine, OS, locale, clock, process, and invocation order. Pinned parser versions (OpenAPIKit 6.4.0, Yams 6.2.2) are part of "generator version". Nothing else is an input: not the spec's directory, user, time, toolchain patch version, or environment.
+**Definition.** For a fixed tuple **(spec bytes, config bytes, stem, generator version, resolved OpenAPIKit and Yams versions)** — where the stem is the logical name passed on the command line and derived by the plugin from the spec file name — `endpoints-generate` writes byte-identical files on every machine, OS, locale, clock, process, and invocation order. `Package.resolved` fixes the parser versions for a project. The goldens are byte-identical with Yams 6.0.0, 6.2.2 and 6.4.1. Nothing else is an input: not the spec's directory, user, time, toolchain patch version, or environment.
 
 **Rules (checked by tests in Phase 2 and Phase 6):**
 
@@ -60,7 +60,7 @@ The generator supports untagged `oneOf` and `anyOf`, nullable responses, diction
 5. **Identifier policy.** Only ASCII letters, digits and `_` are identifier characters; every other scalar is a separator. Names that yield no valid identifier are errors with a `renames` hint. Casing touches ASCII only. This makes names independent of the toolchain's Unicode tables.
 6. **Header comment.**
    ```
-   // Generated by EndpointsGenerator 0.1.0 for Petstore (Petstore.openapi). Do not edit.
+   // Generated by EndpointsGenerator 0.2.0 for Petstore (Petstore.openapi). Do not edit.
    // Inputs: spec sha256 3f2a9c1d7e8b4f60, config sha256 none
    // swiftlint:disable all
    ```
@@ -108,8 +108,8 @@ traits: [
     .default(enabledTraits: [generatorTrait]),
 ],
 dependencies: [
-    .package(url: "https://github.com/mattpolzin/OpenAPIKit.git", exact: "6.4.0", traits: []),
-    .package(url: "https://github.com/jpsim/Yams.git", exact: "6.2.2"),
+    .package(url: "https://github.com/mattpolzin/OpenAPIKit.git", "6.4.0"..<"7.0.0", traits: []),
+    .package(url: "https://github.com/jpsim/Yams.git", "6.0.0"..<"7.0.0"),
 ]
 ```
 - `EndpointsGeneratorCore` is not a product; tests use `@testable import`. The CLI parses its flags by hand (no swift-argument-parser: every dependency here is fetched by plugin users).
@@ -393,7 +393,7 @@ Generated layout: an initializer signature stays on one line if the complete lin
 
 ### 7.1 `Petstore.Server.generated.swift`
 ```swift
-// Generated by EndpointsGenerator 0.1.0 for Petstore (Petstore.openapi). Do not edit.
+// Generated by EndpointsGenerator 0.2.0 for Petstore (Petstore.openapi). Do not edit.
 // Inputs: spec sha256 3f2a9c1d7e8b4f60, config sha256 9b1e0c44d2a7f315
 // swiftlint:disable all
 
@@ -842,7 +842,7 @@ extension Petstore {
 4. **Extensible enums by default** (`enums: "open"`). Recommend **yes**; exhaustive switching is available via `enums: "closed"` for specs the team controls.
 5. **`int32`/`int64` → `Int32`/`Int64`, unformatted → `Int`.** Recommend **yes**; the alternative changes public types later.
 6. **Optional-nullable collapses to `T?` permanently** (no tri-state type). Recommend **yes**; JSON Merge Patch users can hand-write the few endpoints that need explicit `null` on optional fields.
-7. **Exact pins** (OpenAPIKit 6.4.0, Yams 6.2.2) can conflict for consumers who also depend on those packages — but only plugin users resolve them. Recommend **keep exact**; relax to `.upToNextMinor` only on a concrete report.
+7. **Exact pins** (OpenAPIKit 6.4.0, Yams 6.2.2) can conflict for consumers who also depend on those packages — and not only for plugin users: the trait is on by default, and SwiftPM 6.1 resolves both packages even with `traits: []`. **Relaxed** to `6.4.0..<7.0.0` and `6.0.0..<7.0.0`. The Yams range matches OpenAPIKit's own. A consumer on Yams 5 still conflicts unless it uses SwiftPM 6.2 with `traits: []`.
 8. **Swift 6.1 floor** for all consumers (forced by tools-version/OpenAPIKit). Recommend **accept**.
 
 ---

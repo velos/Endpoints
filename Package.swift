@@ -78,9 +78,11 @@ let package = Package(
         .trait(name: generatorTrait, description: "Builds the OpenAPI generator and fetches OpenAPIKit and Yams."),
         .default(enabledTraits: [generatorTrait]),
     ],
+    // Ranges, not exact pins: every consumer resolves these, including apps that use
+    // only the runtime and depend on another Yams release.
     dependencies: [
-        .package(url: "https://github.com/mattpolzin/OpenAPIKit.git", exact: "6.4.0", traits: []),
-        .package(url: "https://github.com/jpsim/Yams.git", exact: "6.2.2"),
+        .package(url: "https://github.com/mattpolzin/OpenAPIKit.git", "6.4.0"..<"7.0.0", traits: []),
+        .package(url: "https://github.com/jpsim/Yams.git", "6.0.0"..<"7.0.0"),
     ],
     targets: runtimeTargets + generatorTargets
 )

@@ -262,10 +262,11 @@ struct Module {
             default: return nil
             }
         }
+        var conforming: Set<String> = []
         for endpoint in endpoints {
             for property in endpoint.pathParams + endpoint.queryParams {
                 if let name = enumDeclaration(property.type),
-                    !parameterConformances.contains(where: { wireEqual($0.typeName, name) })
+                    conforming.insert(name).inserted
                 {
                     let nestedInEndpoint = name.hasPrefix(namespace + "." + endpoint.name + ".")
                     parameterConformances.append(

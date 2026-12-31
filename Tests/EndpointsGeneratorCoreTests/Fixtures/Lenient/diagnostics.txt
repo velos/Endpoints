@@ -1,0 +1,8 @@
+Lenient.openapi.yaml:4:1: warning: Generated 1 of 3 selected operations. Review skipped operations before using this client. [#/paths]
+Lenient.openapi.yaml:6:5: warning: Unsupported: parameter 'rate' of operation 'ListRatesEndpoint' depends on a skipped schema [#/paths/~1rates/get]
+Lenient.openapi.yaml:6:5: warning: Unsupported: parameter 'rates' of operation 'ListRatesEndpoint' depends on a skipped schema [#/paths/~1rates/get]
+Lenient.openapi.yaml:14:5: warning: Unsupported: operation 'ListRequiredRatesEndpoint' depends on a skipped schema [#/paths/~1required-rates/get]
+Lenient.openapi.yaml:20:5: warning: Unsupported: operation 'GetRateEndpoint' depends on a skipped schema [#/paths/~1rates~1{rate}/get]
+Lenient.openapi.yaml:27:5: warning: Unsupported: only string and integer enums are supported [#/components/schemas/Rate]
+Lenient.openapi.yaml:31:9: warning: Unsupported: allOf schemas [#/components/schemas/OpenRecord/properties/merged]
+Lenient.openapi.yaml:37:9: warning: Unsupported: allOf schemas [#/components/schemas/TypedRecord/properties/merged]

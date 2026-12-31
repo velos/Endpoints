@@ -25,14 +25,20 @@ func generation(_ stem: String, configuration: EndpointsConfiguration) throws ->
 @Suite struct GoldenTests {
     @Test(arguments: [
         "Composition", "Boundaries", "Petstore", "SchemaEdges", "DateScopes", "Operations", "NamingConfigured",
+        "InstanceNames", "Lenient",
     ])
     func sourceGoldens(
         stem: String
     ) throws {
         let result = try generation(stem)
-        #expect(
-            result.diagnostics.isEmpty,
-            "\(result.diagnostics.map(\.formatted).joined(separator: "\n"))")
+        if stem == "Lenient" {
+            #expect(!result.hasErrors)
+            try expectDiagnostics(result, stem: stem)
+        } else {
+            #expect(
+                result.diagnostics.isEmpty,
+                "\(result.diagnostics.map(\.formatted).joined(separator: "\n"))")
+        }
         #expect(result.files.count == 4)
         let directory = repository.appendingPathComponent(
             "Tests/EndpointsGeneratedGoldenTests/\(stem)")
@@ -58,6 +64,11 @@ func generation(_ stem: String, configuration: EndpointsConfiguration) throws ->
     ) throws {
         let result = try generation(stem)
         #expect(result.hasErrors && result.files.isEmpty)
+        try expectDiagnostics(result, stem: stem)
+        #expect(result.diagnostics.allSatisfy { $0.line > 1 && $0.column > 1 })
+    }
+
+    private func expectDiagnostics(_ result: GenerationResult, stem: String) throws {
         let text = result.diagnostics.map(\.formatted).joined(separator: "\n") + "\n"
         let url = repository.appendingPathComponent(
             "Tests/EndpointsGeneratorCoreTests/Fixtures/\(stem)/diagnostics.txt")
@@ -65,7 +76,6 @@ func generation(_ stem: String, configuration: EndpointsConfiguration) throws ->
             try Data(text.utf8).write(to: url)
         }
         #expect(try String(contentsOf: url, encoding: .utf8) == text)
-        #expect(result.diagnostics.allSatisfy { $0.line > 1 && $0.column > 1 })
     }
 
     @Test func writeOnlyWhenBytesChange() throws {

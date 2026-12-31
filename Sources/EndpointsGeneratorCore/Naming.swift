@@ -30,11 +30,10 @@ struct NameAllocation {
 struct NameAllocator {
     let reserved: Set<String>
     private struct AllocatedName {
-        let swift: String
         let original: String
         let hint: String
     }
-    private var used: [AllocatedName] = []
+    private var used: [String: AllocatedName] = [:]
     let candidates: [NameAllocation]
     init(reserved: Set<String>, candidates: [NameAllocation] = []) {
         self.reserved = reserved
@@ -53,7 +52,7 @@ struct NameAllocator {
         guard !reserved.contains(bare) else {
             throw failure("Reserved name '\(bare)' for '\(original)'; use \(hint)")
         }
-        if used.contains(where: { $0.swift == bare }) {
+        if let previous = used[bare] {
             let group = candidates.filter {
                 $0.name.replacingOccurrences(of: "`", with: "") == bare
             }
@@ -63,14 +62,12 @@ struct NameAllocator {
                     separator: " and ")
             } else {
                 details =
-                    (used.filter { $0.swift == bare }.map {
-                        "'" + $0.original + "' (" + $0.hint + ")"
-                    }
-                    + ["'" + original + "' (" + hint + ")"]).joined(separator: " and ")
+                    "'" + previous.original + "' (" + previous.hint + ") and '"
+                    + original + "' (" + hint + ")"
             }
             throw failure("Name collision '\(bare)' between " + details)
         }
-        used.append(AllocatedName(swift: bare, original: original, hint: hint))
+        used[bare] = AllocatedName(original: original, hint: hint)
     }
 }
 #endif
