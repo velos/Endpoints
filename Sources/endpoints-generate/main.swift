@@ -23,7 +23,8 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 guard arguments.first == "generate" else {
     fail(
         "Usage: endpoints-generate generate --spec <path> --stem <Stem> --output-dir <dir> "
-            + "[--config-swift <path>] [--swiftc <path>] [--config-cache <dir>] [--check]"
+            + "[--config-swift <path>] [--swiftc <path>] [--config-cache <dir>] "
+            + "[--generation-cache <dir>] [--check]"
     )
 }
 var options: [Option] = []
@@ -39,7 +40,7 @@ while index < arguments.count {
     }
     guard [
         "--spec", "--stem", "--output-dir", "--configuration-json", "--config-swift",
-        "--swiftc", "--config-cache",
+        "--swiftc", "--config-cache", "--generation-cache",
     ].contains(flag),
         index + 1 < arguments.count,
         !arguments[index + 1].hasPrefix("--"), !options.contains(where: { $0.flag == flag })
@@ -67,6 +68,33 @@ if let path = option("--configuration-json") {
 } else {
     config = nil
 }
+let outputURL = URL(fileURLWithPath: outputDirectory, isDirectory: true)
+// `--check` always generates, so it can't confirm outputs against an earlier run.
+let generationCache = checkOnly
+    ? nil
+    : option("--generation-cache").map {
+        GenerationCache(directory: URL(fileURLWithPath: $0, isDirectory: true), stem: stem)
+    }
+func write(_ files: [GeneratedFile]) {
+    do { try Generator.write(files, to: outputURL) }
+    catch { fail("Cannot write generated files", path: outputDirectory) }
+}
+@MainActor func cacheInputs(
+    configurationPath: String?, configuration: Data?, program: String? = nil
+) -> GenerationCache.Inputs? {
+    GenerationCache.Inputs(
+        executable: CommandLine.arguments[0], stem: stem, specPath: specPath, spec: spec,
+        configurationPath: configurationPath, configuration: configuration, program: program)
+}
+/// Finishes the command if an earlier run had the same inputs.
+@MainActor func reuse(_ inputs: GenerationCache.Inputs?) {
+    guard let inputs, let cached = generationCache?.load(inputs) else { return }
+    report(cached.diagnostics)
+    write(cached.files)
+    exit(0)
+}
+let inputs: GenerationCache.Inputs?
+var diagnostics: [String] = []
 let result: GenerationResult
 if let path = option("--config-swift") {
     if config != nil { fail("Choose --config-swift or the internal JSON transport, not both") }
@@ -79,24 +107,28 @@ if let path = option("--config-swift") {
             path: file, stem: stem,
             swiftc: option("--swiftc").map { URL(fileURLWithPath: $0) }, cache: cache,
             diagnosticPath: path)
+        inputs = cacheInputs(
+            configurationPath: path, configuration: program.source, program: program.key)
+        reuse(inputs)
         result = try Generator.generate(
             spec: spec, swiftConfiguration: program.source, stem: stem,
             specPath: specPath, configurationPath: path, evaluate: program.evaluate)
-        report(program.compilerDiagnostics)
+        diagnostics = program.compilerDiagnostics
     } catch let failure as ConfigProgramFailure {
         report(failure.diagnostics)
         exit(1)
     } catch { fail("Cannot evaluate Swift configuration: \(error)", path: path) }
 } else {
+    inputs = cacheInputs(
+        configurationPath: option("--configuration-json"), configuration: config)
+    reuse(inputs)
     result = Generator.generate(
         spec: spec, config: config, stem: stem, specPath: specPath,
         configPath: option("--configuration-json"))
 }
-for diagnostic in result.diagnostics {
-    FileHandle.standardError.write(Data((diagnostic.formatted + "\n").utf8))
-}
+diagnostics += result.diagnostics.map(\.formatted)
+report(diagnostics)
 if result.hasErrors { exit(1) }
-let outputURL = URL(fileURLWithPath: outputDirectory, isDirectory: true)
 if checkOnly {
     let changed = result.files.filter {
         (try? Data(contentsOf: outputURL.appendingPathComponent($0.name))) != $0.bytes
@@ -111,8 +143,10 @@ if checkOnly {
             path: outputDirectory)
     }
 } else {
-    do { try Generator.write(result.files, to: outputURL) }
-    catch { fail("Cannot write generated files", path: outputDirectory) }
+    write(result.files)
+    if let inputs {
+        generationCache?.store(result.files, diagnostics: diagnostics, for: inputs)
+    }
 }
 #else
 fail(

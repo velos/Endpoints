@@ -665,7 +665,9 @@ The plugin itself reports specification files with invalid names, stems that cla
 
 The generator runs on macOS, in SwiftPM and Xcode, and on Linux. The code it generates has the same requirements as the rest of Endpoints. For iOS, tvOS, and watchOS builds, the configuration file is compiled for the Mac that runs the build.
 
-SwiftPM skips the generate step when the specification and configuration haven't changed. Xcode runs it on every build. That run reuses the compiled configuration and leaves the generated files untouched, so nothing is recompiled. It takes a fraction of a second for a small specification, and grows with the specification's size: expect several seconds in a debug build for one of a few hundred kilobytes.
+SwiftPM skips the generate step when the specification and configuration haven't changed. Xcode runs it on every build, but if nothing has changed since the last successful run, the step reuses that result. It doesn't read the specification again, it repeats any warnings, and it leaves the generated files untouched, so nothing is recompiled.
+
+After a change, the time to generate grows with the specification's size: expect several seconds in a debug build for one of a few hundred kilobytes. A specification with errors is checked again on every build. To discard the stored results, clean the build folder.
 
 The generator hasn't yet been verified with Xcode Cloud, custom toolchains, or cross-compilation.
 

@@ -130,6 +130,17 @@ private func makeCommands(
             try FileManager.default.removeItem(at: directory)
         }
     }
+    let generationCache = workDirectory.appendingPathComponent("GenerationCache")
+    if let previous = try? FileManager.default.contentsOfDirectory(
+        at: generationCache, includingPropertiesForKeys: nil
+    ) {
+        for entry in previous where !specifications.contains(where: {
+            $0.stem == entry.deletingPathExtension().lastPathComponent
+        }) {
+            // Only disk space is at stake, and a concurrent write may move a temporary file.
+            try? FileManager.default.removeItem(at: entry)
+        }
+    }
     if specifications.isEmpty {
         Diagnostics.warning(
             "EndpointsGeneratorPlugin found no <Stem>.openapi.yaml, .yml, or .json "
@@ -150,6 +161,7 @@ private func makeCommands(
         var arguments = [
             "generate", "--spec", specification.url.path,
             "--stem", specification.stem, "--output-dir", directory.path,
+            "--generation-cache", generationCache.path,
         ]
         var inputs = [specification.url]
         if let configuration = specification.configuration {

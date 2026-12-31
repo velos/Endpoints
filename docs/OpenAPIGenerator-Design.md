@@ -159,7 +159,7 @@ Linux container `swift:6.1`; macOS `macos-latest`. Steps added: `swift test` (go
 
 ### 3.2 Command
 ```
-endpoints-generate generate --spec <path> --stem <Stem> --output-dir <dir> [--check]
+endpoints-generate generate --spec <path> --stem <Stem> --output-dir <dir> [--generation-cache <dir>] [--check]
 ```
 Outputs under `pluginWorkDirectoryURL/GeneratedSources/<Stem>/`: `<Stem>.Server.generated.swift`, `<Stem>.Schemas.generated.swift`, `<Stem>.Endpoints.generated.swift`, and `<Stem>.Support.generated.swift`. The `.generated.swift` suffix avoids case-insensitive object-file collisions with `<Stem>.endpoints.swift`. All four files are always produced (a file with nothing to declare gets the header and a one-line comment). Files are written only when their bytes differ. `--check` (CLI available from 3N-2; vendoring command plugin in Phase 6) regenerates into memory and exits 1 if any expected output is missing, any bytes differ, or legacy generated outputs remain, without writing. Plugin planning removes the old `<Stem>.{Server,Schemas,Endpoints,Support}.swift` files from plugin-owned output directories. CLI writes remove these legacy files only when they carry the generator header, preserving user sources and configs even on case-insensitive filesystems.
 

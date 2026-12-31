@@ -5,6 +5,10 @@ import Foundation
 public struct GeneratedFile {
     public let name: String
     public let bytes: Data
+    package init(name: String, bytes: Data) {
+        self.name = name
+        self.bytes = bytes
+    }
 }
 public struct GenerationResult {
     public let files: [GeneratedFile]

@@ -20,7 +20,7 @@ Add the package to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/velos/Endpoints.git", from: "0.5.1")
+    .package(url: "https://github.com/velos/Endpoints.git", from: "0.6.0")
 ]
 ```
 
@@ -308,7 +308,9 @@ Endpoint types without a mock make real requests. Mocked requests skip authentic
 
 ## Generating endpoints from OpenAPI
 
-The `EndpointsGeneratorPlugin` build tool plugin generates a server, models, and endpoints from an OpenAPI 3 document every time you build. Apply it to the target that contains the document:
+If your API has an OpenAPI 3 document, the `EndpointsGeneratorPlugin` build tool plugin can write the server, models, and endpoints for you. It runs as part of the build, so there's no command to run and no generated code to commit: change the document, build, and the Swift types follow.
+
+**1. Apply the plugin** to the target that will contain the document:
 
 ```swift
 .target(
@@ -318,7 +320,11 @@ The `EndpointsGeneratorPlugin` build tool plugin generates a server, models, and
 )
 ```
 
-Then add `Petstore.openapi.yaml` to the target. A `.yml` or `.json` file works too. The stem of the file name becomes the namespace, and each operation becomes an endpoint named after its `operationId`, which you send like any other:
+In an Xcode project, add it under the target's Build Phases > Run Build Tool Plug-ins instead. The first time you build, Xcode asks you to trust the plugin.
+
+**2. Add the document to the target**, named `<Stem>.openapi.yaml`, `.yml`, or `.json`. The stem becomes the namespace, so `Petstore.openapi.yaml` generates `Petstore`. In an Xcode project, also remove the document from Copy Bundle Resources, so it isn't copied into your app.
+
+**3. Build, and use the endpoints.** Each operation becomes an endpoint named after its `operationId`, which you send like any other:
 
 ```swift
 let endpoint = Petstore.GetPetEndpoint(
@@ -329,13 +335,15 @@ let endpoint = Petstore.GetPetEndpoint(
 let pet = try await URLSession.shared.response(with: endpoint)
 ```
 
-The generator doesn't create credentials. Declare them in an extension in the same target:
+The document's `servers` become the environments of `Petstore.Server`, and `components.schemas` become `Codable` models such as `Petstore.Pet`. The generator doesn't create credentials. Declare them in an extension in the same target:
 
 ```swift
 extension Petstore.Server {
     static let auth = HeaderKeyAuth(key: apiKey, header: "api_key", prefix: nil)
 }
 ```
+
+### Configuring the generator
 
 Names are idiomatic Swift by default, and wire names never change: `owner_name` becomes `ownerName`, with a `CodingKeys` entry that keeps `"owner_name"`. To change the namespace, access level, names, or which operations are generated, add `Petstore.endpoints.swift` next to the document and add the `EndpointsGeneratorConfig` product to the target's dependencies:
 
@@ -349,7 +357,7 @@ let petstoreConfiguration = EndpointsConfiguration(
 )
 ```
 
-In an Xcode project, add the plugin under the target's Build Phases > Run Build Tool Plug-ins, and remove the document from Copy Bundle Resources.
+The generator doesn't support everything in OpenAPI yet, such as `allOf` and multipart bodies. By default, an unsupported construct is a build error that points to the line in the document. To generate the rest of the API anyway, pass `strict: false`, or choose which operations to generate with `operations`.
 
 See the [Generating](Sources/Endpoints/Endpoints.docc/Generating.md) guide for the generated code, every configuration setting, the rules configuration files follow, and what the generator doesn't support yet.
 
@@ -369,6 +377,8 @@ The [API documentation](https://swiftpackageindex.com/velos/Endpoints/documentat
 
 - **Update to Swift 6.1.** The package now declares traits, which need Swift 6.1 tools.
 - **Remove your own parameter conformances for `UUID`, `Int32`, and `Int64`.** Endpoints now conforms these to `ParameterRepresentable` and `PathRepresentable`. If you added a conformance yourself, Swift warns that it was already stated in `Endpoints`, and requests use the library's version. A `UUID` is sent as `uuidString` (uppercase). If your server needs lowercase, store the value as a `String`.
+- **Check endpoints with optional headers.** A `nil` value in `HeaderComponents` now leaves the header out. Before, building the request threw `invalidHeader`.
+- **Check error handling for empty error bodies.** An endpoint that uses the default `ErrorResponse`, `EmptyCodable`, now fails with `errorResponse` when an error status has an empty body. Before, it failed with `errorResponseParseError`.
 - **Opt out of the generator's dependencies if you don't use it.** On SwiftPM 6.2 and later, `.package(url: "https://github.com/velos/Endpoints.git", from: "0.6.0", traits: [])` skips fetching OpenAPIKit and Yams. Without it, they're fetched but only built when you use the generator plugin. If your app also uses them, it needs Yams 6.0 or later and OpenAPIKit 6.4 or later, below 7.0.
 
 ## Migrating from 0.4
