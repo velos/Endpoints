@@ -244,7 +244,7 @@ extension Petstore {
 
 Properties that aren't required are optional, left out of the JSON when `nil`, and default to `nil` in the initializer. `owner_name` is required but allows `null`, so it's a `String?` that must be present in the JSON and is encoded as `null` when it's `nil`. A property that is optional and also allows `null` is a plain optional: a missing key and `null` both decode as `nil`.
 
-Inline objects and enums become nested types, such as `Pet.Status`. Formats map to these types:
+Inline objects and enums become nested types, such as `Pet.Status`. Swift doesn't allow a nested type named `Type`, `Self`, `Protocol`, or `Any`, so those get a `Value` suffix: the inline enum of a `type` property is `Pet.TypeValue`. Use a rename to choose another name. Formats map to these types:
 
 | Schema | Swift |
 |---|---|
@@ -293,7 +293,29 @@ case nil:
 }
 ```
 
-To generate Swift enums that reject unknown values instead, set `enums: .closed` in the configuration.
+To switch over every case instead, set `enums: .unknownCase` in the configuration. This generates Swift enums that keep unknown values in a case of their own:
+
+```swift
+enum Status: RawRepresentable, Codable, Hashable, Sendable {
+    case available
+    case pending
+    case sold
+    /// A value that the OpenAPI document doesn't declare.
+    case unknown(raw: String)
+
+    // init(rawValue:), rawValue, and knownValues
+}
+
+switch status {
+case .available: showAvailable()
+case .pending, .sold: showUnavailable()
+case .unknown(let raw): log("New status: \(raw)")
+}
+```
+
+When the API adds a value and you update the document, the compiler points to each `switch` that needs it. If the document itself declares a value named `unknown`, it decodes as `.unknown(raw: "unknown")`. Rename that value to give it its own case.
+
+To generate Swift enums that reject unknown values, set `enums: .closed`.
 
 ### Responses with several status codes
 
@@ -451,7 +473,7 @@ let petstoreConfiguration = EndpointsConfiguration { configuration in
 | `schemaOverrides` | `[:]` | Map wire identities to existing Swift types or explicitly leave out properties. |
 | `errorResponseType` | `nil` | Use one application error type across operations in place of generated error outcomes. |
 | `nonisolatedTypes` | `false` | Emit `nonisolated` type declarations for Swift 6.2+ clients with default main actor isolation. |
-| `enums` | `.extensible` | `.closed` generates Swift enums that fail to decode unknown values. |
+| `enums` | `.extensible` | `.unknownCase` generates Swift enums with an `unknown(raw:)` case. `.closed` generates Swift enums that fail to decode unknown values. |
 | `strict` | `true` | When `false`, unsupported constructs are warnings and are skipped. See <doc:Generating#Unsupported-constructs>. |
 
 `server` takes one of three values:
@@ -497,7 +519,7 @@ A custom closure receives a `NameContext` and returns a name, or `nil`. The cont
 operationNamingStrategy: .custom { $0.removingPrefix("legacy_").upperCamelCased }
 ```
 
-Returning `nil` is an error unless a rename supplies the name. The generator checks every name the strategy returns. Member names that are Swift keywords are escaped with backticks. Type names that are keywords, and names that aren't valid identifiers, are errors.
+Returning `nil` is an error unless a rename supplies the name. The generator checks every name the strategy returns. Member names that are Swift keywords are escaped with backticks. Names of schemas in `components.schemas` that are keywords, and names that aren't valid identifiers, are errors. Nested types named after a keyword get a `Value` suffix.
 
 ### Acronyms
 

@@ -90,6 +90,44 @@ import Testing
             ])
         #expect(transported.diagnostics.first?.pointer == "/renames/0/name")
     }
+    @Test func inlineTypesNamedAfterKeywordsGetASuffix() {
+        let pet = "Pet: {type: object, properties: {type: {type: string, enum: [cat]}}}"
+        let property = TypeID.inline(.property("type", in: "Pet"))
+        func schemas(_ yaml: String, _ configuration: EndpointsConfiguration = .init()) -> (
+            messages: [String], swift: String
+        ) {
+            let result = MappingTests().schemas(yaml, configuration: configuration)
+            return (
+                result.diagnostics.map(\.message),
+                result.files.map { String(decoding: $0.bytes, as: UTF8.self) }.joined()
+            )
+        }
+        let derived = schemas(pet)
+        #expect(derived.messages.isEmpty && derived.swift.contains("struct TypeValue:"))
+        // The rule covers every strategy, because Swift configurations evaluate them all.
+        let verbatim = schemas(
+            pet.replacingOccurrences(of: "{type: {", with: "{class: {"),
+            .init(typeNamingStrategy: .verbatim))
+        #expect(verbatim.messages.isEmpty && verbatim.swift.contains("struct classValue:"))
+        let custom = schemas(pet, .init(typeNamingStrategy: .custom { $0.upperCamelCased }))
+        #expect(custom.messages.isEmpty && custom.swift.contains("struct TypeValue:"))
+
+        let renamed = schemas(pet, .init(renames: [.type(property): "Kind"]))
+        #expect(renamed.messages.isEmpty && renamed.swift.contains("struct Kind:"))
+        #expect(!renamed.swift.contains("TypeValue"))
+        #expect(
+            schemas(pet, .init(renames: [.type(property): "Type"])).messages
+                == ["Invalid rename value: Type name 'Type' is a Swift keyword"])
+
+        // The suffix never resolves a collision silently.
+        let collision = schemas("""
+            Pet: {type: object, properties: {type: {type: string, enum: [cat]}, type_value: {type: string, enum: [dog]}}}
+            """)
+        #expect(collision.messages.contains {
+            $0.hasPrefix("Name collision 'TypeValue'") && $0.contains(#".property("type", in: "Pet")"#)
+                && $0.contains(#".property("type_value", in: "Pet")"#)
+        }, "\(collision.messages)")
+    }
     @Test func nilStrategiesDescribeTheStrategyUnlessInputIsTokenless() {
         for (wire, reason) in [
             ("pet_id", "The naming strategy returned no name for 'pet_id'"),

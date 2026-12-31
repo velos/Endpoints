@@ -372,7 +372,7 @@ Rules, in order:
 5. **Casing**: types and operations join capitalised tokens (first letter uppercased, rest of token unchanged); members lower the first token as shown and capitalise the rest.
 6. **Leading digit** → `_` prefix. Leading/trailing/multiple separators vanish (`__private` → `` `private` ``, `a..b` → `aB`).
 7. **Empty results**: no tokens (empty string, punctuation-only like `---`, non-ASCII-only like `東京`) → `nil` → `empty` for enum raw values, otherwise an error unless a rename applies.
-8. **Keywords**: members get backticks; a type equal to a keyword or `Type`/`Protocol`/`Self`/`Any` is an error. The keyword set is the one in `Naming.swift` today, moved to the library.
+8. **Keywords**: members get backticks; a component type equal to a keyword or `Type`/`Protocol`/`Self`/`Any` is an error. **Revised in 0.3.0:** an *inline* type with such a derived name gets the fixed suffix `Value` (`Pet.TypeValue`), whichever strategy produced it. The document's author named a property, not a type, and large specs hit this hundreds of times. Renames win and are still validated, and a resulting collision is still an error. The keyword set is the one in `Naming.swift` today, moved to the library.
 9. **Operations**: with `operationId`, the id is the input. Without one, the input is constructed as `method.rawValue + " " + path` where each `{name}` in the path is replaced by `" By " + name + " "` (`GET /pets/{pet_id}/photos.json` → `"get /pets/ By pet_id /photos.json"` → tokens `get`,`pets`,`By`,`pet`,`id`,`photos`,`json` → `GetPetsByPetIdPhotosJson`), then `Endpoint` is appended after resolution (renames supply the name without the suffix).
 10. **Integer enum values**: `value<N>` / `valueMinus<N>` as today; `x-enum-varnames` and renames override.
 11. **Environments**: `servers[].description` or `server<N>` through `environmentNamingStrategy`.
@@ -422,7 +422,8 @@ Expanded table (default configuration unless stated; "today" = current branch, p
 | `foo_bar`, `foo-bar`, `fooBar` in one scope | property | three names | **collision**: `fooBar` ← `foo_bar`, `foo-bar`, `fooBar` | | no collision (`foo_bar`, `foo_bar` ← collision between `foo_bar` and `foo-bar`!) |
 | `_id` and `id` in one scope | property | two names | **collision** `id` | | `_id`, `id` |
 | `""` and `"empty"` in one enum | enum case | collision | **collision** `empty` | | collision |
-| `Type` | type | error | error | | error |
+| `Type` | component type | error | error | | error |
+| `type` | inline type | error | `TypeValue` | same | `type` |
 
 Note on the spike discrepancy: the spike DSL lowercased every non-acronym token (`productionUs`); the contract keeps uppercase runs (`productionUS`), consistent with `xRequestID`. The table above is the contract; the reference implementation's test must reproduce every row before §5.7 is frozen.
 

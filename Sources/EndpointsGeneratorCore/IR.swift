@@ -100,10 +100,18 @@ struct ParameterConformance {
 
 struct TypeDecl {
     enum Kind {
-        case structure, openEnum, closedEnum, statusUnion
+        case structure, openEnum, closedEnum, unknownCaseEnum, statusUnion
         case alias(TypeRef)
         case union(exclusive: Bool, variants: [TypeRef?])
         case booleanLiteral(Bool)
+
+        /// Whether decoding accepts undeclared values, so only `knownValues` tells them apart.
+        var acceptsUnknownValues: Bool {
+            switch self {
+            case .openEnum, .unknownCaseEnum: return true
+            default: return false
+            }
+        }
     }
     var name: String
     var kind: Kind
@@ -255,7 +263,7 @@ struct Module {
             case .named(let name):
                 guard let declaration = declarations[name] else { return nil }
                 switch declaration.kind {
-                case .openEnum, .closedEnum: return name
+                case .openEnum, .closedEnum, .unknownCaseEnum: return name
                 case .alias(let target): return enumDeclaration(target)
                 default: return nil
                 }

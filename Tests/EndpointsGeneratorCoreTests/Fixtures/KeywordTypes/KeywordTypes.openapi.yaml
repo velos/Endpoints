@@ -1,0 +1,43 @@
+openapi: 3.1.0
+info: {title: Keyword Types, version: 1.0.0}
+servers: [{url: 'https://example.com', description: production}]
+paths:
+  /events:
+    get:
+      operationId: listEvents
+      parameters:
+        - {name: type, in: query, schema: {type: string, enum: [push, fork]}}
+        - {name: self, in: query, schema: {type: array, items: {type: string, enum: [me]}}}
+      responses:
+        '200':
+          description: Events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [type]
+                properties: {type: {type: string, enum: [page]}}
+components:
+  schemas:
+    Event:
+      type: object
+      required: [type]
+      properties:
+        type: {type: string, enum: [push, fork]}
+        self: {type: [string, 'null'], enum: [me, null]}
+        protocol: {type: integer, enum: [1, 2]}
+        any: {type: object, properties: {type: {type: string, enum: [nested]}}}
+    Lists:
+      type: object
+      properties: {type: {type: array, items: {type: string, enum: [item]}}}
+    Maps:
+      type: object
+      properties: {type: {type: object, additionalProperties: {type: string, enum: [value]}}}
+    Nested:
+      type: object
+      properties:
+        type: {type: object, properties: {type: {type: string, enum: [inner]}}}
+    Owner:
+      oneOf:
+        - {type: object, required: [type], properties: {type: {type: string, enum: [user]}}}
+        - {type: object, required: [type], properties: {type: {type: string, enum: [team]}}}

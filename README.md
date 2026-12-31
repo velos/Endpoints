@@ -345,7 +345,7 @@ extension Petstore.Server {
 
 ### Configuring the generator
 
-Names are idiomatic Swift by default, and wire names never change: `owner_name` becomes `ownerName`, with a `CodingKeys` entry that keeps `"owner_name"`. To change the namespace, access level, names, or which operations are generated, add `Petstore.endpoints.swift` next to the document and add the `EndpointsGeneratorConfig` product to the target's dependencies:
+Names are idiomatic Swift by default, and wire names never change: `owner_name` becomes `ownerName`, with a `CodingKeys` entry that keeps `"owner_name"`. To change the namespace, access level, names, how enums treat unknown values, or which operations are generated, add `Petstore.endpoints.swift` next to the document and add the `EndpointsGeneratorConfig` product to the target's dependencies:
 
 ```swift
 // endpoints-configuration-version: 1

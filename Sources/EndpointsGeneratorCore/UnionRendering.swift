@@ -91,19 +91,19 @@ extension Rendering {
         var domains: [[UInt8]: Set<Set<String>>] = [:]
         for alternative in alternatives {
             for field in alternative?.properties ?? [] where !field.deprecated {
-                guard let tag = resolve(field.type), case .openEnum = tag.kind else { continue }
+                guard let tag = resolve(field.type), tag.kind.acceptsUnknownValues else { continue }
                 domains[Array(field.wire.utf8), default: []].insert(Set(tag.values.map(\.raw)))
             }
         }
         return zip(variants, alternatives).map { type, alternative in
             guard let type, let alternative else { return "" }
-            if case .openEnum = alternative.kind {
+            if alternative.kind.acceptsUnknownValues {
                 return ", \(type.swift).knownValues.contains(value)"
             }
             var checks = ""
             for field in alternative.properties where !field.deprecated {
                 guard let sets = domains[Array(field.wire.utf8)], sets.count > 1,
-                    case .openEnum = resolve(field.type)?.kind
+                    resolve(field.type)?.kind.acceptsUnknownValues == true
                 else { continue }
                 let contains = "\(field.type.unwrapped.swift).knownValues.contains"
                 if case .optional = field.type {

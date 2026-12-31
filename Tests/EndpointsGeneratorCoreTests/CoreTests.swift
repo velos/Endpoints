@@ -57,7 +57,7 @@ import Testing
         #expect(errors.isEmpty)
         #expect(
             config.namespace == "Pets" && config.accessLevel == .public && !config.strict
-                && config.closedEnums)
+                && config.settings.enums == .closed)
         #expect(
             config.environments.count == 1
                 && config.renames.first?.replacement == "CalendarDate")

@@ -116,6 +116,12 @@ public enum EnumStyle: Sendable {
     case extensible
     /// A Swift enum whose decoding rejects unknown raw values.
     case closed
+    /// A Swift enum with an `unknown(raw:)` case that preserves unknown values, so a
+    /// `switch` can cover every case.
+    ///
+    /// A declared value whose name is `unknown` uses the same case. Rename it to give it a
+    /// case of its own.
+    case unknownCase
 }
 /// An environment supported by the runtime’s `TypicalEnvironments`.
 public enum ServerEnvironment: String, Hashable, Sendable {

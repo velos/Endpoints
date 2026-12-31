@@ -205,6 +205,14 @@ import Testing
         }
         #expect(throws: (any Error).self) { try _EndpointsConfigTransport.unfield("=\\q") }
     }
+    @Test func everyEnumStyleSurvivesTheTransport() {
+        for style in [EnumStyle.extensible, .closed, .unknownCase] {
+            let dump = _EndpointsConfigTransport.dump(EndpointsConfiguration(enums: style))
+            let (value, diagnostics) = Configuration.load(
+                Data(dump.utf8), path: "transport", allowCustom: true)
+            #expect(diagnostics.isEmpty && value.settings.enums == style)
+        }
+    }
     @Test func declarativeDumpFeedsThePrivateCoreReader() {
         let settings = EndpointsConfiguration(
             namespace: "Pets", accessLevel: .public,
@@ -227,7 +235,7 @@ import Testing
             Data(_EndpointsConfigTransport.dump(settings).utf8), path: "transport", allowCustom: true)
         #expect(diagnostics.isEmpty)
         #expect(
-            value.namespace == "Pets" && value.accessLevel == .public && value.closedEnums
+            value.namespace == "Pets" && value.accessLevel == .public && value.settings.enums == .closed
                 && !value.strict)
         #expect(value.environments.first?.url == "https://example.com")
         #expect(value.settings.renames == settings.renames)

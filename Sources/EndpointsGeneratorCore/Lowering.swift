@@ -473,7 +473,11 @@ struct Lowering {
                 reserved: Naming.structReserved,
                 candidates: resolutions.allocations(
                     in: allocationScope(.enumCase("", in: typeID))))
-            declaration.kind = config.closedEnums ? .closedEnum : .openEnum
+            switch config.settings.enums {
+            case .extensible: declaration.kind = .openEnum
+            case .closed: declaration.kind = .closedEnum
+            case .unknownCase: declaration.kind = .unknownCaseEnum
+            }
             if case .integer = schema.value {
                 switch schema.formatString {
                 case "int32": declaration.enumRawType = .int32

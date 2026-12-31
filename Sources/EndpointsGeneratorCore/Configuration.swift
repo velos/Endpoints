@@ -46,10 +46,6 @@ struct Configuration {
         get { settings.operations.exclude }
         set { settings.operations.exclude = newValue }
     }
-    var closedEnums: Bool {
-        get { settings.enums == .closed }
-        set { settings.enums = newValue ? .closed : .extensible }
-    }
     var serverType: String? {
         if case .type(let name) = settings.server { return name }
         return nil
@@ -478,10 +474,12 @@ struct Configuration {
             }
         }
         if let enums = str("/enums") {
-            if !["open", "closed"].contains(enums) {
-                error("enums must be open or closed", "/enums")
+            switch enums {
+            case "open": result.settings.enums = .extensible
+            case "closed": result.settings.enums = .closed
+            case "unknownCase": result.settings.enums = .unknownCase
+            default: error("enums must be open, closed or unknownCase", "/enums")
             }
-            result.closedEnums = enums == "closed"
         }
         if let strict = source.node(at: "/strict") {
             if strict.tag.rawValue != Tag.Name.bool.rawValue {

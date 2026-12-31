@@ -208,7 +208,55 @@ struct Rendering {
             // RawRepresentable's Codable defaults use a single scalar container.
             writer.outdent()
             writer.line("}")
+        case .unknownCaseEnum:
+            unknownCaseEnum(declaration, &writer)
         }
+    }
+
+    /// Codable, equality and hashing all come from RawRepresentable's defaults.
+    private func unknownCaseEnum(_ declaration: TypeDecl, _ writer: inout CodeWriter) {
+        let raw = declaration.enumRawType.swift
+        // A declared value with the same name needs no case. It decodes as `unknown(raw:)`.
+        let cases = declaration.values.filter { $0.name != "unknown" }
+        writer.line(
+            "\(typeAccess)enum \(declaration.name): RawRepresentable, Codable, Hashable, Sendable {")
+        writer.indent()
+        for value in cases { writer.line("case \(value.name)") }
+        writer.line(
+            cases.count == declaration.values.count
+                ? "/// A value that the OpenAPI document doesn't declare."
+                : "/// The declared `unknown` value, or one that the OpenAPI document doesn't declare.")
+        writer.line("case unknown(raw: \(raw))")
+        writer.line()
+        writer.line("\(access)init(rawValue: \(raw)) {")
+        writer.indent()
+        writer.line("switch rawValue {")
+        for value in cases {
+            writer.line("case \(enumLiteral(value, in: declaration)): self = .\(value.name)")
+        }
+        writer.line("default: self = .unknown(raw: rawValue)")
+        writer.line("}")
+        writer.outdent()
+        writer.line("}")
+        writer.line()
+        writer.line("\(access)var rawValue: \(raw) {")
+        writer.indent()
+        writer.line("switch self {")
+        for value in cases {
+            writer.line("case .\(value.name): return \(enumLiteral(value, in: declaration))")
+        }
+        writer.line("case .unknown(let raw): return raw")
+        writer.line("}")
+        writer.outdent()
+        writer.line("}")
+        writer.line()
+        let knownValues = declaration.values.map {
+            $0.name == "unknown"
+                ? ".unknown(raw: \(enumLiteral($0, in: declaration)))" : "." + $0.name
+        }.joined(separator: ", ")
+        writer.line("\(access)static let knownValues: [\(declaration.name)] = [\(knownValues)]")
+        writer.outdent()
+        writer.line("}")
     }
 
     private func enumLiteral(_ value: EnumValue, in declaration: TypeDecl) -> String {

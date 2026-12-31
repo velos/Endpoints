@@ -33,6 +33,16 @@ enum Resolution: Equatable {
     case unresolved(String)
 }
 
+/// An inline type takes its property's or parameter's name, and `type` and `self` would
+/// give it a name that Swift can't declare. The author can't fix that in the document.
+/// Component names stay errors, because the document chose them as type names.
+private func inlineTypeName(_ candidate: String, for target: NameTarget) -> String {
+    guard case .type(.inline) = target, Naming.keywords.contains(candidate) else {
+        return candidate
+    }
+    return candidate + "Value"
+}
+
 protocol NameResolver {
     func resolve(_ requests: [NameRequest], config: Configuration, source: Source)
         -> NameResolutions
@@ -94,6 +104,7 @@ struct DeclarativeNameResolver: NameResolver {
             }
             if let candidate = matches.first?.replacement
                 ?? config.settings.strategy(for: request.target).name(for: context)
+                    .map({ inlineTypeName($0, for: request.target) })
             {
                 do {
                     result.values[request.target] = .name(
