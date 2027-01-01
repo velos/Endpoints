@@ -52,7 +52,8 @@ private func validIdentifier(_ value: String) -> Bool {
 /// one. A build command declares its outputs before it runs, so the count comes from the
 /// document's size. The generator writes exactly this many, even if the document has changed.
 private func partCount(_ url: URL) -> Int {
-    let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber
+    let path = url.resolvingSymlinksInPath().path
+    let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber
     return min(16, 1 + (size?.intValue ?? 0) / 500_000)
 }
 
@@ -129,7 +130,8 @@ private func makeCommands(
                     + "product as a dependency of target '\(targetName)'")
             invalid = true
         }
-        specifications.append(Specification(url: url, stem: stem, configuration: configuration, parts: parts))
+        specifications.append(
+            Specification(url: url, stem: stem, configuration: configuration, parts: parts))
     }
     guard !invalid else { return [] }
     let generatedRoot = workDirectory.appendingPathComponent("GeneratedSources")

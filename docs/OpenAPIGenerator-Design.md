@@ -155,13 +155,15 @@ Linux container `swift:6.1`; macOS `macos-latest`. Steps added: `swift test` (go
 - Config: only `<Stem>.endpoints.swift` beside the spec, available from 3N-2. Phase 3N-1 uses defaults and discovers no configuration files.
 - Namespace = configured namespace if set (3N-2), else the stem verbatim. The plugin rejects duplicate stems and stems that differ only by ASCII case. Configured namespace clashes are diagnosed by the consumer compiler; the plugin does not evaluate configs while planning.
 - Both plugin entry points reject target files whose basenames equal a generated output name, ignoring ASCII case; the diagnostic names the target file and generated output. The specification itself is excluded from this collision check.
-- Zero specs → `Diagnostics.warning`, no commands. Several specs → one command and four files each.
+- Zero specs → `Diagnostics.warning`, no commands. Several specs → one command each, and four files unless the document is large (see Parts below).
 
 ### 3.2 Command
 ```
 endpoints-generate generate --spec <path> --stem <Stem> --output-dir <dir> [--generation-cache <dir>] [--check]
 ```
-Outputs under `pluginWorkDirectoryURL/GeneratedSources/<Stem>/`: `<Stem>.Server.generated.swift`, `<Stem>.Schemas.generated.swift`, `<Stem>.Endpoints.generated.swift`, and `<Stem>.Support.generated.swift`. The `.generated.swift` suffix avoids case-insensitive object-file collisions with `<Stem>.endpoints.swift`. All four files are always produced (a file with nothing to declare gets the header and a one-line comment). Files are written only when their bytes differ. `--check` (CLI available from 3N-2; vendoring command plugin in Phase 6) regenerates into memory and exits 1 if any expected output is missing, any bytes differ, or legacy generated outputs remain, without writing. Plugin planning removes the old `<Stem>.{Server,Schemas,Endpoints,Support}.swift` files from plugin-owned output directories. CLI writes remove these legacy files only when they carry the generator header, preserving user sources and configs even on case-insensitive filesystems.
+Outputs under `pluginWorkDirectoryURL/GeneratedSources/<Stem>/`: `<Stem>.Server.generated.swift`, `<Stem>.Schemas.generated.swift`, `<Stem>.Endpoints.generated.swift`, and `<Stem>.Support.generated.swift`. The `.generated.swift` suffix avoids case-insensitive object-file collisions with `<Stem>.endpoints.swift`. These are always produced (a file with nothing to declare gets the header and a one-line comment). Files are written only when their bytes differ. `--check` (CLI available from 3N-2; vendoring command plugin in Phase 6) regenerates into memory and exits 1 if any expected output is missing, any bytes differ, or legacy generated outputs remain, without writing. Plugin planning removes the old `<Stem>.{Server,Schemas,Endpoints,Support}.swift` files from plugin-owned output directories. CLI writes remove these legacy files only when they carry the generator header, preserving user sources and configs even on case-insensitive filesystems.
+
+**Parts.** The compiler works on files in parallel, and its cost rises faster than a file's size. The plugin therefore passes `--parts <n>`, with n = 1 + size / 500,000 bytes up to 16, and declares `<Stem>.Schemas<k>.generated.swift` and `<Stem>.Endpoints<k>.generated.swift` for k = 2…n. Outputs must be known before the command runs, so n depends only on the document's size when the build is planned. The generator always writes exactly n files of each kind, some possibly without declarations. Declarations keep their order and are divided by rendered size.
 
 ### 3.3 Diagnostics
 `path:line:column: error|warning|note: message [#/json/pointer]` on stderr (Xcode and SwiftPM render these). Positions come from the composed Yams mapping key at the JSON pointer (array entries use their node mark); missing keys fall back to the closest authored parent, then `path:1:1`. References carry the final component source pointer. OpenAPI decoding errors are wrapped with `OpenAPI.Error(from:)` to recover their coding path; parse, decode and validation summaries append the upstream reason as a quoted detail. Exit 1 on any error. `strict: true` (default) makes every *unsupported-construct* finding an error; `strict: false` downgrades those to warnings and skips the construct (operation, parameter, or property). Collisions, reserved names, conflicting `allOf`, ambiguous unions, external refs, and invalid servers are errors in both modes. OpenAPIKit decoding errors and `validate()` failures are errors; OpenAPIKit's non-fatal warnings are not surfaced.
@@ -298,6 +300,7 @@ Models are `Codable, Hashable, Sendable`, properties `var`, explicit memberwise 
 | `oneOf` / `anyOf` pairing one type with `null` | use `T?` for nullable fields and JSON response payloads, including error and status cases | supported |
 | `discriminator.mapping` | no mapping-based dispatch | unsupported |
 | recursive schemas | a cycle counts only if values are stored inline, so arrays and dictionaries end it. Unions in a cycle become `indirect enum`; `@Indirect` wraps the properties of the struct cycles that remain. An alias or union made only of itself is a generation diagnostic | supported |
+| very large schemas | the same two tools keep each type at 64 stored fields or fewer, counting nested structs, by moving the largest members first. Otherwise Stripe's largest type stores 23,584 fields inline, a few hundred kilobytes that can overflow a 512 KB stack, and debug builds of its schemas take over ten minutes instead of about one | supported |
 | `allOf` | generation diagnostic | unsupported |
 | inline object in property `owner` | nested `Pet.Owner` | supported |
 | inline object as array item of `tags` | nested `Pet.TagsItem` | supported |
@@ -800,7 +803,7 @@ extension Petstore {
         // custom Codable: integers are tried before doubles; objects encode with sorted keys
     }
 
-    /// Stores a value separately, so that a type can contain itself.
+    /// Stores a value separately, for a type that contains itself or is very large.
     @propertyWrapper
     public indirect enum Indirect<Value: Hashable & Sendable>: Hashable, Sendable {
         case value(Value)

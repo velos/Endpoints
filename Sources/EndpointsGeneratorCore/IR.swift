@@ -68,7 +68,7 @@ struct Property {
     var docs: [String] = []
     var deprecated = false
     var queryStyle = QueryStyle.form
-    /// Whether the type contains itself through this property, which needs separate storage.
+    /// Whether the value is stored separately. See `Module.chooseIndirectStorage(limit:)`.
     var isIndirect = false
 
     var storageName: String {
@@ -136,7 +136,7 @@ struct TypeDecl {
     var namingTarget: NameTarget? = nil
     var properties: [Property] = []
     var additionalProperties: TypeRef?
-    /// Whether a union contains itself through one of its payloads.
+    /// Whether a union stores its payload separately. See `Module.chooseIndirectStorage(limit:)`.
     var isIndirect = false
     /// Whether the type is only ever sent, in a form or a query. Without decoding, a large
     /// API's request types compile much faster.

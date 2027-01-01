@@ -77,6 +77,8 @@ Don't exclude the specification from the target in `Package.swift`. The plugin o
 
 Each specification produces four files, named after the stem: `Petstore.Server.generated.swift`, `Petstore.Schemas.generated.swift`, `Petstore.Endpoints.generated.swift`, and `Petstore.Support.generated.swift`. The `.generated.swift` suffix keeps output filenames distinct from the Swift config on case-insensitive filesystems. The plugin reports an error if a target file matches an output name, ignoring ASCII case. A file is only rewritten when its contents change, so an unchanged specification doesn't cause recompilation.
 
+For a specification larger than 500 KB, the plugin divides the schemas and endpoints into more files, such as `Petstore.Schemas2.generated.swift`, so they can compile in parallel.
+
 The examples in this section come from this specification:
 
 ```yaml
@@ -217,6 +219,8 @@ An `application/x-www-form-urlencoded` body is a `Body` type like a JSON one, an
 | Object otherwise | JSON text, which is OpenAPI's default |
 
 A form can't hold `null`, an empty array, or an empty object, so those are left out. If a form body is optional, `body` defaults to an empty one. An operation whose form has no fields has no `body`. When an operation accepts both JSON and a form, the generator uses JSON.
+
+Inline types of form bodies and `deepObject` parameters are only ever sent, so they're `Encodable` rather than `Codable`. Inline types of JSON bodies, and all schemas in `components.schemas`, are `Codable`.
 
 An operation with `security: []` declares `static var auth: NoAuth { NoAuth() }`, so it skips the server's authentication.
 
@@ -743,7 +747,7 @@ Typed `additionalProperties` produce dictionaries. Objects with both declared an
 
 Use `.inline(.variant(index: 0, of: "Problem"))` to name the first inline alternative and `.inline(.additionalProperties(of: "Labels"))` to name an inline dictionary value type.
 
-### Recursive schemas
+### Recursive and very large schemas
 
 A schema can contain itself, directly or through other schemas. Swift needs part of such a value stored separately, and the generator arranges that without changing how you use the type. A union in the cycle becomes an `indirect enum`. A property that closes a cycle between structs gets an `@Indirect` property wrapper, which you read and write like any other property:
 
@@ -755,6 +759,25 @@ struct Category: Codable, Hashable, Sendable {
 ```
 
 A schema that refers only to itself, such as an array of itself, has no Swift equivalent and is unsupported. So is a union with itself as an alternative.
+
+The generator uses the same two tools when a type would hold more than 64 fields, counting those of the structs inside it. Swift stores nested structs inline, so some of Stripe's schemas would otherwise take hundreds of kilobytes per value, which can overflow the stack of a background thread.
+
+### Large specifications
+
+A specification such as Stripe's, with 6 MB of YAML and about 600 operations, generates hundreds of thousands of lines. It can take minutes to generate and compile for the first time. Put it in a target of its own, so that it's only compiled again when the specification or its configuration changes, and limit `operations` to those you call:
+
+```swift
+// endpoints-configuration-version: 1
+import EndpointsGeneratorConfig
+
+let stripeConfiguration = EndpointsConfiguration(
+    accessLevel: .public,
+    operations: OperationFilter(include: ["*Customers*", "*PaymentIntents*"]),
+    enums: .unknownCase
+)
+```
+
+Schemas in `components.schemas` are generated even if no operation uses them.
 
 ### Unsupported constructs
 

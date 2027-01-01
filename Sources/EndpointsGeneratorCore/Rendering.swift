@@ -684,7 +684,7 @@ struct Rendering {
             }
             if module.usesIndirect {
                 writer.line("""
-                    /// Stores a value separately, so that a type can contain itself.
+                    /// Stores a value separately, for a type that contains itself or is very large.
                     @propertyWrapper
                     \(typeAccess)indirect enum Indirect<Value: Hashable & Sendable>: Hashable, Sendable {
                         case value(Value)

@@ -246,7 +246,7 @@ struct Lowering {
                 "Unused schema override for \(typeSwift(id))", "/schemaOverrides"))
         }
         module.resolveDateUsage()
-        module.breakStorageCycles()
+        module.chooseIndirectStorage()
         func checkWrapperStorage(_ declaration: TypeDecl) {
             // A wrapped property is stored under its own name with an underscore.
             for property in declaration.properties where property.isIndirect {
@@ -258,7 +258,7 @@ struct Lowering {
                 else { continue }
                 report(
                     NameError(
-                        "Name collision '\(storage)' between '\(other.wire)' and the storage of recursive "
+                        "Name collision '\(storage)' between '\(other.wire)' and the storage of "
                             + "property '\(property.wire)'; use "
                             + renameHint(.property(other.wire, in: typeID))),
                     at: declaration.pointer + "/properties/" + pointerPart(other.wire))
@@ -266,6 +266,7 @@ struct Lowering {
             declaration.nested.forEach(checkWrapperStorage)
         }
         module.schemas.forEach(checkWrapperStorage)
+        for endpoint in module.endpoints { endpoint.nested.forEach(checkWrapperStorage) }
         return module
     }
 
