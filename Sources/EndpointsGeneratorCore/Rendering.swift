@@ -138,21 +138,58 @@ struct Rendering {
         writer.line("}")
     }
 
-    func schemas() -> Data {
-        file { writer in
-            guard !module.schemas.isEmpty else {
-                writer.line("// No component schemas.")
-                return
+    func schemas(parts: Int) -> [Data] {
+        divide(module.schemas, parts: parts, render: render).map { schemas in
+            file { writer in
+                guard !schemas.isEmpty else {
+                    writer.line("// No component schemas.")
+                    return
+                }
+                namespaceExtension(schemas, &writer, render: render)
             }
-            writer.line("extension \(namespace) {")
-            writer.indent()
-            for (index, declaration) in module.schemas.enumerated() {
-                if index > 0 { writer.line() }
-                render(declaration, &writer)
-            }
-            writer.outdent()
-            writer.line("}")
         }
+    }
+
+    private func namespaceExtension<T>(
+        _ declarations: [T], _ writer: inout CodeWriter, render: (T, inout CodeWriter) -> Void
+    ) {
+        writer.line("extension \(namespace) {")
+        writer.indent()
+        for (index, declaration) in declarations.enumerated() {
+            if index > 0 { writer.line() }
+            render(declaration, &writer)
+        }
+        writer.outdent()
+        writer.line("}")
+    }
+
+    /// Splits declarations, in order, into exactly `parts` groups of similar size. A group is
+    /// empty if there aren't enough declarations.
+    private func divide<T>(
+        _ declarations: [T], parts: Int, render: (T, inout CodeWriter) -> Void
+    ) -> [[T]] {
+        guard parts > 1 else { return [declarations] }
+        let sizes = declarations.map { declaration in
+            var writer = CodeWriter()
+            render(declaration, &writer)
+            return writer.finish().utf8.count
+        }
+        var remaining = sizes.reduce(0, +)
+        var result: [[T]] = []
+        var index = 0
+        for part in 0..<parts {
+            let target = remaining / (parts - part)
+            var group: [T] = []
+            var size = 0
+            while index < declarations.count, group.isEmpty || size + sizes[index] / 2 <= target {
+                group.append(declarations[index])
+                size += sizes[index]
+                index += 1
+            }
+            remaining -= size
+            result.append(group)
+        }
+        return result
     }
 
     func render(_ declaration: TypeDecl, _ writer: inout CodeWriter) {
@@ -174,7 +211,7 @@ struct Rendering {
             statusUnion(declaration, &writer)
         case .closedEnum:
             writer.line(
-                "\(typeAccess)enum \(declaration.name): \(declaration.enumRawType.swift), Codable, Hashable, Sendable, CaseIterable {"
+                "\(typeAccess)enum \(declaration.name): \(declaration.enumRawType.swift), \(declaration.conformances), CaseIterable {"
             )
             writer.indent()
             for value in declaration.values {
@@ -188,7 +225,7 @@ struct Rendering {
             writer.line("}")
         case .openEnum:
             writer.line(
-                "\(typeAccess)struct \(declaration.name): RawRepresentable, Codable, Hashable, Sendable {"
+                "\(typeAccess)struct \(declaration.name): RawRepresentable, \(declaration.conformances) {"
             )
             writer.indent()
             writer.line("\(access)let rawValue: \(declaration.enumRawType.swift)")
@@ -219,7 +256,7 @@ struct Rendering {
         // A declared value with the same name needs no case. It decodes as `unknown(raw:)`.
         let cases = declaration.values.filter { $0.name != "unknown" }
         writer.line(
-            "\(typeAccess)enum \(declaration.name): RawRepresentable, Codable, Hashable, Sendable {")
+            "\(typeAccess)enum \(declaration.name): RawRepresentable, \(declaration.conformances) {")
         writer.indent()
         for value in cases { writer.line("case \(value.name)") }
         writer.line(
@@ -264,7 +301,7 @@ struct Rendering {
     }
 
     private func structure(_ declaration: TypeDecl, _ writer: inout CodeWriter) {
-        writer.line("\(typeAccess)struct \(declaration.name): Codable, Hashable, Sendable {")
+        writer.line("\(typeAccess)struct \(declaration.name): \(declaration.conformances) {")
         writer.indent()
         properties(declaration.properties, &writer)
         if let extra = declaration.additionalProperties {
@@ -286,7 +323,7 @@ struct Rendering {
         }
         initializer(arguments, &writer)
         let customCoding = declaration.additionalProperties != nil || declaration.properties.contains {
-            $0.presence == .requiredNullable || $0.deprecated
+            $0.presence == .requiredNullable || $0.deprecated || $0.isIndirect
         }
         // An enum without cases can't have a raw type.
         if !declaration.properties.isEmpty
@@ -316,6 +353,35 @@ struct Rendering {
     private func codable(_ declaration: TypeDecl, _ writer: inout CodeWriter) {
         let properties = declaration.properties
         writer.line()
+        if !declaration.isEncodeOnly {
+            decoding(declaration, &writer)
+            writer.line()
+        }
+        writer.line("\(access)func encode(to encoder: any Encoder) throws {")
+        writer.indent()
+        if !properties.isEmpty {
+            writer.line("var container = encoder.container(keyedBy: CodingKeys.self)")
+        }
+        for property in properties {
+            let method = property.presence == .optional ? "encodeIfPresent" : "encode"
+            writer.line(
+                "try container.\(method)(self.\(property.storageName), forKey: .\(property.name))")
+        }
+        if declaration.additionalProperties != nil {
+            writer.line("var extras = encoder.container(keyedBy: \(namespace).JSONCoding.Key.self)")
+            let isExtra = properties.isEmpty ? "" : " where CodingKeys(rawValue: key) == nil"
+            writer.line("for (key, value) in self.additionalProperties\(isExtra) {")
+            writer.indent()
+            writer.line("try extras.encode(value, forKey: .init(stringValue: key))")
+            writer.outdent()
+            writer.line("}")
+        }
+        writer.outdent()
+        writer.line("}")
+    }
+
+    private func decoding(_ declaration: TypeDecl, _ writer: inout CodeWriter) {
+        let properties = declaration.properties
         writer.line("\(access)init(from decoder: any Decoder) throws {")
         writer.indent()
         if !properties.isEmpty {
@@ -342,36 +408,15 @@ struct Rendering {
         }
         writer.outdent()
         writer.line("}")
-        writer.line()
-        writer.line("\(access)func encode(to encoder: any Encoder) throws {")
-        writer.indent()
-        if !properties.isEmpty {
-            writer.line("var container = encoder.container(keyedBy: CodingKeys.self)")
-        }
-        for property in properties {
-            let method = property.presence == .optional ? "encodeIfPresent" : "encode"
-            writer.line(
-                "try container.\(method)(self.\(property.storageName), forKey: .\(property.name))")
-        }
-        if declaration.additionalProperties != nil {
-            writer.line("var extras = encoder.container(keyedBy: \(namespace).JSONCoding.Key.self)")
-            let isExtra = properties.isEmpty ? "" : " where CodingKeys(rawValue: key) == nil"
-            writer.line("for (key, value) in self.additionalProperties\(isExtra) {")
-            writer.indent()
-            writer.line("try extras.encode(value, forKey: .init(stringValue: key))")
-            writer.outdent()
-            writer.line("}")
-        }
-        writer.outdent()
-        writer.line("}")
     }
 
     private func properties(
         _ properties: [Property], _ writer: inout CodeWriter, storageAccess: String = "private"
     ) {
         for property in properties {
+            let wrapper = property.isIndirect ? "@Indirect " : ""
             if property.deprecated {
-                writer.line("\(storageAccess) var \(property.storageName): \(property.type.swift)")
+                writer.line("\(wrapper)\(storageAccess) var \(property.storageName): \(property.type.swift)")
             }
             docs(property.docs, &writer)
             if property.deprecated {
@@ -383,7 +428,7 @@ struct Rendering {
                 writer.outdent()
                 writer.line("}")
             } else {
-                writer.line("\(access)var \(property.name): \(property.type.swift)")
+                writer.line("\(wrapper)\(access)var \(property.name): \(property.type.swift)")
             }
         }
     }
@@ -426,26 +471,21 @@ struct Rendering {
         writer.line("}")
     }
 
-    func endpoints() -> Data {
-        file { writer in
-            guard !module.endpoints.isEmpty else {
-                writer.line("// No operations.")
-                return
-            }
-            writer.line("extension \(namespace) {")
-            writer.indent()
-            for (index, endpoint) in module.endpoints.enumerated() {
-                if index > 0 { writer.line() }
-                render(endpoint, &writer)
-            }
-            writer.outdent()
-            writer.line("}")
-            for conformance in module.parameterConformances {
-                writer.line()
-                if conformance.deprecated { writer.line("@available(*, deprecated)") }
-                writer.line(
-                    "extension \(conformance.typeName): PathRepresentable, ParameterRepresentable {}"
-                )
+    func endpoints(parts: Int) -> [Data] {
+        divide(module.endpoints, parts: parts, render: render).enumerated().map { part, endpoints in
+            file { writer in
+                guard !endpoints.isEmpty else {
+                    writer.line("// No operations.")
+                    return
+                }
+                namespaceExtension(endpoints, &writer, render: render)
+                for conformance in part == 0 ? module.parameterConformances : [] {
+                    writer.line()
+                    if conformance.deprecated { writer.line("@available(*, deprecated)") }
+                    writer.line(
+                        "extension \(conformance.typeName): PathRepresentable, ParameterRepresentable {}"
+                    )
+                }
             }
         }
     }
@@ -518,7 +558,10 @@ struct Rendering {
             )
         }
         if endpoint.body != nil {
-            arguments.append(InitializerArgument(name: "body", type: "Body"))
+            arguments.append(
+                InitializerArgument(
+                    name: "body", type: "Body",
+                    defaultValue: endpoint.bodyIsOptional ? "Body()" : nil))
         }
         if !arguments.isEmpty { writer.line() }
         for argument in arguments {
@@ -526,6 +569,14 @@ struct Rendering {
         }
         writer.line()
         initializer(arguments, &writer)
+        if let form = endpoint.bodyForm {
+            let style = form.usesDeepObject ? ".deepObject" : ".form"
+            let fields = form.deepObjectFields.map { swiftLiteral($0) + ": .deepObject" }
+            let styles = fields.isEmpty ? "" : ", styles: [" + fields.joined(separator: ", ") + "]"
+            writer.line()
+            writer.line(
+                "\(access)static var bodyEncoder: FormEncoder { FormEncoder(style: \(style)\(styles)) }")
+        }
         let responseNeedsDecoder = endpoint.responseUsesDate || endpoint.responseOutcomes.count > 1
         let errorNeedsDecoder =
             endpoint.errorUsesDate || endpoint.errorOutcomes.count > 1
@@ -586,8 +637,11 @@ struct Rendering {
             writer.indent()
             for (index, property) in endpoint.queryParams.enumerated() {
                 let comma = index == endpoint.queryParams.count - 1 ? "" : ","
-                let path = property.storageName + (property.commaSeparated ? ".commaSeparatedQuery" : "")
-                writer.line(".query(\(swiftLiteral(property.wire)), path: \\.\(path))\(comma)")
+                let path =
+                    property.storageName
+                    + (property.queryStyle == .commaSeparated ? ".commaSeparatedQuery" : "")
+                let parameter = property.queryStyle == .deepObject ? "deepObject" : "query"
+                writer.line(".\(parameter)(\(swiftLiteral(property.wire)), path: \\.\(path))\(comma)")
             }
             writer.outdent()
             writer.line("]\(headers.isEmpty ? "" : ",")")
@@ -626,6 +680,27 @@ struct Rendering {
             }
             if module.usesJSONValue {
                 jsonValue(&writer)
+                writer.line()
+            }
+            if module.usesIndirect {
+                writer.line("""
+                    /// Stores a value separately, so that a type can contain itself.
+                    @propertyWrapper
+                    \(typeAccess)indirect enum Indirect<Value: Hashable & Sendable>: Hashable, Sendable {
+                        case value(Value)
+
+                        \(access)init(wrappedValue: Value) { self = .value(wrappedValue) }
+
+                        \(access)var wrappedValue: Value {
+                            get {
+                                switch self {
+                                case .value(let value): return value
+                                }
+                            }
+                            set { self = .value(newValue) }
+                        }
+                    }
+                    """)
                 writer.line()
             }
             writer.line("\(isolation)enum JSONCoding {")

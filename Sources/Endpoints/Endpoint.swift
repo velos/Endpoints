@@ -17,7 +17,8 @@ public enum EndpointError: Error, Sendable {
     /// The path and query didn't form a valid URL relative to the base URL.
     case invalid(components: URLComponents, relativeTo: URL)
     /// A query parameter's value conforms to neither ``ParameterRepresentable`` nor
-    /// ``MultiValueParameterRepresentable`` (including arrays of parameter values).
+    /// ``MultiValueParameterRepresentable`` (including arrays of parameter values), or a
+    /// ``Parameter/deepObject(_:path:)`` value can't be encoded.
     case invalidQuery(named: String, type: Any.Type)
     /// A form parameter's value conforms to neither ``ParameterRepresentable`` nor
     /// ``MultiValueParameterRepresentable`` (including arrays of parameter values).
@@ -42,6 +43,12 @@ public enum Parameter<T>: Sendable {
     case query(String, path: PartialKeyPath<T> & Sendable)
     /// A query parameter with a fixed value.
     case queryValue(String, value: PathRepresentable)
+    /// A query parameter that holds an array or an object, read from a property of the
+    /// parameter components. The value must be `Encodable`.
+    ///
+    /// Brackets address each nested value, as in OpenAPI's `deepObject` style:
+    /// `created[gte]=1700000000&expand[0]=customer`. See ``FormEncoder/Style/deepObject``.
+    case deepObject(String, path: PartialKeyPath<T> & Sendable)
 }
 
 /// The value of a header in a ``Definition``.

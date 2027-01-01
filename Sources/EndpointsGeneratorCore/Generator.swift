@@ -24,10 +24,12 @@ package struct EvaluatedSwiftConfiguration: Sendable {
     }
 }
 public enum Generator {
+    // `parts` is the number of files for the schemas, and for the endpoints. The compiler
+    // works on files in parallel, and its cost rises faster than a file's size.
     /// Internal CLI/fixture transport. Its JSON vocabulary is not public API.
     public static func generate(
         spec: Data, config: Data? = nil, stem: String, specPath: String,
-        configPath: String? = nil
+        configPath: String? = nil, parts: Int = 1
     ) -> GenerationResult {
         let (configuration, configDiagnostics) = Configuration.load(
             config, path: configPath ?? stem + ".configuration.json")
@@ -36,27 +38,28 @@ public enum Generator {
             ?? Source(path: configPath ?? stem + ".configuration.json", root: nil)
         return generate(
             spec: spec, configuration: configuration, configDiagnostics: configDiagnostics,
-            configSource: configSource, configBytes: config, stem: stem, specPath: specPath)
+            configSource: configSource, configBytes: config, stem: stem, specPath: specPath,
+            parts: parts)
     }
 
     /// In-process configuration. Source bytes, when supplied, fingerprint the authored config;
     /// a missing fingerprint is rendered as `none`, just as for a call without config bytes.
     public static func generate(
         spec: Data, configuration: EndpointsConfiguration, stem: String, specPath: String,
-        configurationSource: Data? = nil
+        configurationSource: Data? = nil, parts: Int = 1
     ) -> GenerationResult {
         let config = Configuration(configuration)
         let path = stem + ".endpoints.swift"
         return generate(
             spec: spec, configuration: config, configDiagnostics: config.diagnostics(path: path),
             configSource: Source(path: path, root: nil), configBytes: configurationSource,
-            stem: stem, specPath: specPath)
+            stem: stem, specPath: specPath, parts: parts)
     }
 
     /// Evaluate the Swift configuration once against the full set of wire identities.
     package static func generate(
         spec: Data, swiftConfiguration: Data, stem: String, specPath: String,
-        configurationPath: String,
+        configurationPath: String, parts: Int = 1,
         evaluate: ([NameRequest]) throws -> EvaluatedSwiftConfiguration
     ) throws -> GenerationResult {
         let (input, loaderDiagnostics) = Loader.load(spec, path: specPath)
@@ -89,6 +92,7 @@ public enum Generator {
         return generate(
             spec: spec, configuration: config, configDiagnostics: diagnostics,
             configSource: source, configBytes: swiftConfiguration, stem: stem, specPath: specPath,
+            parts: parts,
             prepared: PreparedGeneration(
                 document: input, diagnostics: loaderDiagnostics,
                 inventory: inventory.filtered(using: config)))
@@ -102,7 +106,7 @@ public enum Generator {
 
     private static func generate(
         spec: Data, configuration: Configuration, configDiagnostics: [Diagnostic],
-        configSource: Source, configBytes: Data?, stem: String, specPath: String,
+        configSource: Source, configBytes: Data?, stem: String, specPath: String, parts: Int,
         prepared: PreparedGeneration? = nil
     ) -> GenerationResult {
         var diagnostics = configDiagnostics
@@ -176,11 +180,20 @@ public enum Generator {
         let rendering = Rendering(module: module, header: header)
         let files = [
             GeneratedFile(name: stem + ".Server.generated.swift", bytes: rendering.server()),
-            GeneratedFile(name: stem + ".Schemas.generated.swift", bytes: rendering.schemas()),
-            GeneratedFile(name: stem + ".Endpoints.generated.swift", bytes: rendering.endpoints()),
-            GeneratedFile(name: stem + ".Support.generated.swift", bytes: rendering.support()),
         ]
+            + partFiles(stem + ".Schemas", rendering.schemas(parts: parts))
+            + partFiles(stem + ".Endpoints", rendering.endpoints(parts: parts))
+            + [GeneratedFile(name: stem + ".Support.generated.swift", bytes: rendering.support())]
         return GenerationResult(files: files, diagnostics: diagnostics)
+    }
+
+    /// The first part keeps the name it has without parts. The plugin derives the same names.
+    private static func partFiles(_ name: String, _ parts: [Data]) -> [GeneratedFile] {
+        parts.enumerated().map { index, bytes in
+            GeneratedFile(
+                name: name + (index == 0 ? "" : String(index + 1)) + ".generated.swift",
+                bytes: bytes)
+        }
     }
 
     /// Legacy generated outputs only; a case-insensitive match may be a user config.

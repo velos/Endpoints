@@ -4,13 +4,17 @@ extension Rendering {
     func union(
         _ declaration: TypeDecl, exclusive: Bool, variants: [TypeRef?], _ writer: inout CodeWriter
     ) {
-        writer.line("\(typeAccess)enum \(declaration.name): Codable, Hashable, Sendable {")
+        let indirect = declaration.isIndirect ? "indirect " : ""
+        writer.line(
+            "\(typeAccess)\(indirect)enum \(declaration.name): \(declaration.conformances) {")
         writer.indent()
         for (index, variant) in variants.enumerated() {
             let payload = variant.map { "(" + $0.swift + ")" } ?? ""
             writer.line("case option\(index + 1)\(payload)")
         }
-        if !exclusive {
+        // Only decoding can match more than one alternative.
+        let hasMultiple = !exclusive && !declaration.isEncodeOnly
+        if hasMultiple {
             writer.line("/// More than one schema matched. Keep the entire original JSON value.")
             writer.line("case multiple(JSONValue)")
         }
@@ -19,6 +23,33 @@ extension Rendering {
             render(child, &writer)
         }
         writer.line()
+        if !declaration.isEncodeOnly {
+            unionDecoding(exclusive: exclusive, variants: variants, &writer)
+            writer.line()
+        }
+        writer.line("\(access)func encode(to encoder: any Encoder) throws {")
+        writer.indent()
+        writer.line("var container = encoder.singleValueContainer()")
+        writer.line("switch self {")
+        for (index, variant) in variants.enumerated() {
+            let name = "option\(index + 1)"
+            if variant != nil {
+                writer.line("case .\(name)(let value): try container.encode(value)")
+            } else {
+                writer.line("case .\(name): try container.encodeNil()")
+            }
+        }
+        if hasMultiple { writer.line("case .multiple(let value): try container.encode(value)") }
+        writer.line("}")
+        writer.outdent()
+        writer.line("}")
+        writer.outdent()
+        writer.line("}")
+    }
+
+    private func unionDecoding(
+        exclusive: Bool, variants: [TypeRef?], _ writer: inout CodeWriter
+    ) {
         writer.line("\(access)init(from decoder: any Decoder) throws {")
         writer.indent()
         writer.line("let container = try decoder.singleValueContainer()")
@@ -54,25 +85,6 @@ extension Rendering {
         writer.outdent()
         writer.line("}")
         writer.line("self = match")
-        writer.outdent()
-        writer.line("}")
-        writer.line()
-        writer.line("\(access)func encode(to encoder: any Encoder) throws {")
-        writer.indent()
-        writer.line("var container = encoder.singleValueContainer()")
-        writer.line("switch self {")
-        for (index, variant) in variants.enumerated() {
-            let name = "option\(index + 1)"
-            if variant != nil {
-                writer.line("case .\(name)(let value): try container.encode(value)")
-            } else {
-                writer.line("case .\(name): try container.encodeNil()")
-            }
-        }
-        if !exclusive { writer.line("case .multiple(let value): try container.encode(value)") }
-        writer.line("}")
-        writer.outdent()
-        writer.line("}")
         writer.outdent()
         writer.line("}")
     }

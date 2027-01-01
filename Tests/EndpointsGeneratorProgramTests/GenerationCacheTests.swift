@@ -188,12 +188,12 @@ import Testing
         func inputs(
             executable: String? = nil, stem: String = "Pets", specPath: String = "/caf\u{e9}",
             spec: String = "spec", configurationPath: String? = nil, configuration: String? = nil,
-            program: String? = nil
+            program: String? = nil, parts: Int = 1
         ) -> GenerationCache.Inputs? {
             .init(
                 executable: executable ?? tool.path, stem: stem, specPath: specPath,
                 spec: Data(spec.utf8), configurationPath: configurationPath,
-                configuration: configuration.map { Data($0.utf8) }, program: program)
+                configuration: configuration.map { Data($0.utf8) }, program: program, parts: parts)
         }
         let base = try #require(inputs())
         #expect(inputs() == base)
@@ -203,6 +203,7 @@ import Testing
         #expect(inputs(configurationPath: "/config") != base)
         #expect(inputs(configuration: "") != base)
         #expect(inputs(program: "key") != base)
+        #expect(inputs(parts: 2) != base)
 
         // A rebuilt generator is a different generator. An unknown one can't be cached.
         try FileManager.default.setAttributes(

@@ -25,7 +25,7 @@ func generation(_ stem: String, configuration: EndpointsConfiguration) throws ->
 @Suite struct GoldenTests {
     @Test(arguments: [
         "Composition", "Boundaries", "Petstore", "SchemaEdges", "DateScopes", "Operations", "NamingConfigured",
-        "InstanceNames", "KeywordTypes", "Lenient", "UnknownCases",
+        "Forms", "InstanceNames", "KeywordTypes", "Lenient", "Recursion", "UnknownCases",
     ])
     func sourceGoldens(
         stem: String

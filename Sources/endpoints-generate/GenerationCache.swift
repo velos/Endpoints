@@ -17,7 +17,8 @@ struct GenerationCache {
         /// `program` is the key of a Swift configuration: its source, compiler and SDK.
         init?(
             executable: String, stem: String, specPath: String, spec: Data,
-            configurationPath: String?, configuration: Data?, program: String?
+            configurationPath: String?, configuration: Data?, program: String?,
+            parts: Int
         ) {
             // A rebuilt generator can behave differently without a new version number,
             // for example with other parser versions.
@@ -28,11 +29,12 @@ struct GenerationCache {
                 let modified = attributes[.modificationDate] as? Date
             else { return nil }
             let identity = [
-                "generation-1", GeneratorVersion.current, tool.path, size.stringValue,
+                "generation-2", GeneratorVersion.current, tool.path, size.stringValue,
                 String(modified.timeIntervalSince1970.bitPattern), stem, specPath,
                 configurationPath ?? "", program ?? "", configuration == nil ? "none" : "some",
+                String(parts),
             ]
-            parts = identity.map { Data($0.utf8) } + [configuration ?? Data(), spec]
+            self.parts = identity.map { Data($0.utf8) } + [configuration ?? Data(), spec]
         }
     }
 

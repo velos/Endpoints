@@ -19,7 +19,6 @@ struct Lowering {
     var diagnostics: [Diagnostic] = []
     /// Swift names by the UTF-8 bytes of the component name.
     private(set) var componentNames: [[UInt8]: String] = [:]
-    var componentGraph: ComponentGraph?
     var usedOverrides: Set<TypeID> = []
 
     mutating func schemaOverride(_ id: TypeID) -> SchemaOverride? {
@@ -76,7 +75,6 @@ struct Lowering {
     }
 
     mutating func lower() -> Module {
-        componentGraph = ComponentGraph(schemas: document.components.schemas)
         let customServerRoot = config.serverType?.split(separator: ".").first.map(String.init)
         let reservedNames = Naming.namespaceReserved.union([namespace])
             .union(customServerRoot.map { [$0] } ?? [])
@@ -153,6 +151,16 @@ struct Lowering {
                     } catch { report(error, at: operationPointer) }
                 }
             } catch { report(error, at: sourcePointer) }
+        }
+        let endless = module.endlessSchemas()
+        module.schemas.removeAll { declaration in
+            guard endless.contains(namespace + "." + declaration.name) else { return false }
+            report(
+                unsupported(
+                    "schema '\(declaration.name)' refers to itself without an object in between",
+                    declaration.pointer),
+                at: declaration.pointer)
+            return true
         }
         // Lenient skipping must never leave references to declarations that were skipped.
         // Remove dependents to a fixed point; required wire fields are never silently
@@ -238,6 +246,26 @@ struct Lowering {
                 "Unused schema override for \(typeSwift(id))", "/schemaOverrides"))
         }
         module.resolveDateUsage()
+        module.breakStorageCycles()
+        func checkWrapperStorage(_ declaration: TypeDecl) {
+            // A wrapped property is stored under its own name with an underscore.
+            for property in declaration.properties where property.isIndirect {
+                let storage = "_" + property.storageName.replacingOccurrences(of: "`", with: "")
+                guard let owner = declaration.namingTarget, case .type(let typeID) = owner,
+                    let other = declaration.properties.first(where: {
+                        $0.name == storage || $0.storageName == storage
+                    })
+                else { continue }
+                report(
+                    NameError(
+                        "Name collision '\(storage)' between '\(other.wire)' and the storage of recursive "
+                            + "property '\(property.wire)'; use "
+                            + renameHint(.property(other.wire, in: typeID))),
+                    at: declaration.pointer + "/properties/" + pointerPart(other.wire))
+            }
+            declaration.nested.forEach(checkWrapperStorage)
+        }
+        module.schemas.forEach(checkWrapperStorage)
         return module
     }
 
@@ -358,6 +386,15 @@ struct Lowering {
         return false
     }
 
+    /// Whether the configuration replaces a schema's type, so the generator can't create one.
+    mutating func isExternal(_ schema: JSONSchema, id: TypeID) -> Bool {
+        if case .swiftType = schemaOverride(id) { return true }
+        guard case .reference(let reference, _) = schema.value, let name = reference.name,
+            case .swiftType = schemaOverride(.component(name))
+        else { return false }
+        return true
+    }
+
     mutating func type(
         _ schema: JSONSchema, path: String, typeID: TypeID,
         pointer: String,
@@ -422,9 +459,6 @@ struct Lowering {
                 throw NameError(
                     "Unknown or invalid component reference; use a named schema in components.schemas"
                 )
-            }
-            if componentGraph?.isRecursive(original) == true {
-                throw unsupported("recursive schema '\(original)'", pointer)
             }
             return .named(namespace + "." + name)
         case .one, .any:
@@ -732,14 +766,19 @@ struct Lowering {
                     case .b(let schema): parameterSchema = schema
                     }
                 }
-                let propertyType = try parameterType(
-                    parameterSchema, path: operationPath,
-
-                    typeID: .inline(
-                        .parameter(
-                            parameter.name,
-                            in: location, of: operationID)),
-                    pointer: sourcePointer + "/schema", nested: &result.nested)
+                var nested: [TypeDecl] = []
+                let typeID = TypeID.inline(
+                    .parameter(parameter.name, in: location, of: operationID))
+                let isDeepObject = location == .query && context.style == .deepObject
+                let propertyType =
+                    isDeepObject
+                    ? try type(
+                        parameterSchema, path: operationPath, typeID: typeID,
+                        pointer: sourcePointer + "/schema", nested: &nested)
+                    : try parameterType(
+                        parameterSchema, path: operationPath, typeID: typeID,
+                        pointer: sourcePointer + "/schema", nested: &nested)
+                result.nested += isDeepObject ? nested.map { $0.encodeOnly() } : nested
                 let isEnum = schema.allowedValues?.isEmpty == false
                 let scalarTypes: [TypeRef] = [
                     .string, .int, .int32, .int64, .double, .bool, .uuid,
@@ -771,8 +810,10 @@ struct Lowering {
                         target: parameterTarget)
                     result.pathParams.append(property)
                 case .query:
-                    if case .array(let element) = propertyType {
-                        property.commaSeparated = !context.explode
+                    if isDeepObject {
+                        property.queryStyle = .deepObject
+                    } else if case .array(let element) = propertyType {
+                        if !context.explode { property.queryStyle = .commaSeparated }
                         let itemSchema: JSONSchema?
                         if case .array(_, let array) = schema.value {
                             itemSchema = array.items
@@ -793,9 +834,11 @@ struct Lowering {
                                 "query parameters must be scalar or array values", sourcePointer)
                         }
                     }
-                    guard !nullable(schema), context.style == .form, !context.allowReserved else {
+                    guard !nullable(schema), isDeepObject || context.style == .form,
+                        !context.allowReserved
+                    else {
                         throw unsupported(
-                            "query parameters require form serialization without allowReserved",
+                            "query parameters require form or deepObject serialization without allowReserved",
                             sourcePointer)
                     }
                     try queryNames.claim(
@@ -837,15 +880,20 @@ struct Lowering {
             }
         }
         result.path = try pathSegments(path, properties: result.pathParams)
-        if let request = operation.requestBody {
-            let locatedBody = try lookup.resolve(request, at: pointer + "/requestBody")
-            let body = try jsonRequestBody(locatedBody, lookup: lookup)
+        if let request = operation.requestBody,
+            let body = try requestBody(
+                lookup.resolve(request, at: pointer + "/requestBody"), lookup: lookup)
+        {
             let media = body.media
             let sourcePointer = media.pointer + "/schema"
+            var nested: [TypeDecl] = []
             result.body = try type(
                 body.schema, path: operationPath,
                 typeID: .inline(.body(operationID)),
-                pointer: sourcePointer, nested: &result.nested)
+                pointer: sourcePointer, nested: &nested)
+            result.nested += body.form == nil ? nested : nested.map { $0.encodeOnly() }
+            result.bodyForm = body.form
+            result.bodyIsOptional = body.isOptional && !isExternal(body.schema, id: .inline(.body(operationID)))
             if media.name != "application/json" {
                 if result.headerParams.contains(where: {
                     Naming.asciiLower($0.wire) == "content-type"
@@ -854,7 +902,10 @@ struct Lowering {
                         "Content-Type header collides with the selected request media type; remove the header parameter"
                     )
                 }
-                result.fixedHeaders.append(FixedHeader(name: "Content-Type", value: media.name))
+                // The form encoder provides its own content type.
+                if body.form == nil {
+                    result.fixedHeaders.append(FixedHeader(name: "Content-Type", value: media.name))
+                }
             }
         }
         let groups = groupedResponses(operation, id: operationID)

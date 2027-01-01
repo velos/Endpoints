@@ -90,6 +90,24 @@ import Testing
             ])
         #expect(transported.diagnostics.first?.pointer == "/renames/0/name")
     }
+    @Test func inlineTypesNamedAfterGeneratedCodeTypesGetASuffix() {
+        let result = MappingTests().schemas(
+            "Event: {type: object, properties: {data: {type: object, properties: {id: {type: string}}}, server: {type: string, enum: [a]}}}")
+        let swift = result.files.map { String(decoding: $0.bytes, as: UTF8.self) }.joined()
+        #expect(result.diagnostics.isEmpty, "\(result.diagnostics.map(\.formatted))")
+        #expect(swift.contains("struct DataValue:") && swift.contains("struct ServerValue:"))
+        // The document chose a component's name, so that stays an error.
+        #expect(MappingTests().schemas("Data: {type: object, properties: {id: {type: string}}}").hasErrors)
+    }
+    @Test func signsBeforeDigitsAreSpelledOut() {
+        for (wire, name) in [
+            ("GMT+1", "gmtPlus1"), ("GMT-1", "gmt1"), ("+1", "plus1"), ("-1", "minus1"),
+            ("a+b", "aB"), ("-a", "a"), ("us-east-1", "usEast1"), ("C++", "c"),
+        ] {
+            #expect(
+                NameContext(target: .enumCase(wire, in: "Zone"), wireName: wire).camelCased == name, "\(wire)")
+        }
+    }
     @Test func inlineTypesNamedAfterKeywordsGetASuffix() {
         let pet = "Pet: {type: object, properties: {type: {type: string, enum: [cat]}}}"
         let property = TypeID.inline(.property("type", in: "Pet"))
@@ -157,7 +175,7 @@ import Testing
         }
     }
 
-    @Test func onlyRequiredJSONBodiesParticipateInNaming() {
+    @Test func onlySupportedBodiesParticipateInNaming() {
         for media in [
             "application/json", "application/vnd.test+json", "multipart/form-data",
             "application/x-www-form-urlencoded",
@@ -183,7 +201,9 @@ import Testing
                         renames: [
                             .type(.inline(.body("send"))): "Input"
                         ]), stem: "Bodies", specPath: "Bodies.yaml")
-                let isUsed = required && (media == "application/json" || media.hasSuffix("+json"))
+                let isUsed =
+                    media == "application/x-www-form-urlencoded"
+                    || required && (media == "application/json" || media.hasSuffix("+json"))
                 #expect(!result.hasErrors)
                 let unused = result.diagnostics.filter { $0.message.hasPrefix("Unused rename") }
                 #expect(

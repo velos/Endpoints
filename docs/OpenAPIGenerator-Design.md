@@ -2,7 +2,7 @@
 
 This document records the implementation plan and includes examples of proposed features. See the [generator guide](../Sources/Endpoints/Endpoints.docc/Generating.md) for the supported interface and [naming guide](OpenAPIGenerator-Naming.md) for Swift configuration. Earlier verification reports describe the revisions tested at the time.
 
-The generator supports untagged `oneOf` and `anyOf`, nullable responses, dictionaries and open records. Explicit discriminator mapping, `allOf` and recursive schemas remain outside the supported subset. The runtime handles optional headers and empty default error bodies.
+The generator supports untagged `oneOf` and `anyOf`, nullable responses, dictionaries and open records. Explicit discriminator mapping and `allOf` remain outside the supported subset. The runtime handles optional headers and empty default error bodies.
 
 ---
 
@@ -225,7 +225,7 @@ IR (arrays only, no dictionaries; local lookup/memoization tables do not cross t
 | `callbacks`, `links`, webhooks | ignored silently (not client surface) | n/a |
 
 ### 5.3 Parameters
-Scalar path and header parameters use `simple` serialization; `explode` has no effect on scalars and either value is accepted. Query scalars use `form` (either `explode` value), while query arrays use `form` with repeated keys or comma-separated elements. Other styles are unsupported.
+Scalar path and header parameters use `simple` serialization; `explode` has no effect on scalars and either value is accepted. Query scalars use `form` (either `explode` value), while query arrays use `form` with repeated keys or comma-separated elements. `deepObject` accepts any schema and uses the types of §5.6. Other styles are unsupported.
 
 Header parameter override identities compare names case-insensitively with ASCII folding; other wire names compare UTF-8 bytes. Dropped explicit 3xx statuses and 1XX/3XX ranges produce source-marked note diagnostics.
 
@@ -244,7 +244,8 @@ Ordinary interpolation cannot replace this strategy with the current runtime: `"
 | query `date-time`/`date`/`uri` | `String` (`Date.parameterValue` is a local-time day; not used for params) | degraded, documented |
 | query array, `form`+`explode: true` (default) | `[T]` / `[T]?` → repeated keys (§6.2) | supported |
 | query array, `form` with `explode: false` | `[T]` / `[T]?` → one key with comma-separated, individually escaped elements | supported |
-| query array other styles, objects, `deepObject`, `content:` | unsupported (error / skip param) | unsupported |
+| query `deepObject` (object, array, union) | `.deepObject("name", path: \.name)`; brackets with array indices, which is what Stripe accepts (OpenAPI defines only objects) | supported |
+| query array other styles, objects without `deepObject`, `content:` | unsupported (error / skip param) | unsupported |
 | header `String`/`Int`/`Int32`/`Int64`/`Double`/`Bool` and optionals | `HeaderComponents` property (nil omits the header, §6.4) | supported |
 | header enum/other | unsupported (error / skip param) | unsupported |
 | cookie params | unsupported (error / skip param) | unsupported |
@@ -256,12 +257,13 @@ Priority: `application/json` → any `*+json` → `application/x-www-form-urlenc
 | Content type | Generated | Status |
 |---|---|---|
 | JSON `$ref` / inline object / array / primitive | `typealias Body = …` or nested `struct Body`; `static var bodyEncoder: JSONEncoder { PetstoreAPI.JSONCoding.makeEncoder() }` only when a `Date` is involved | supported |
-| form, object of scalars | `.form("name", path: \.name)` in `ParameterComponents` | supported |
-| form with nested fields | unsupported (error / skip op) | unsupported |
+| form, object schema | `Body` as for JSON; `static var bodyEncoder: FormEncoder { FormEncoder(style: …, styles: [:]) }`. `deepObject` fields use brackets; other arrays repeat their key and other objects are JSON text (the Encoding Object's defaults). `explode: false`, `allowReserved`, and an explicit `form` style on an object are unsupported | supported |
+| form, no properties and `additionalProperties: false` | no body | supported |
 | multipart | nested `struct Body: Encodable, Sendable`; `binary` → `MultipartFormFile`, object → `MultipartFormJSON<T>`; `static var bodyEncoder: MultipartFormEncoder { MultipartFormEncoder() }` | supported |
 | octet-stream / image / other binary | `typealias Body = Data`; `static var bodyEncoder: PetstoreAPI.RawBodyEncoder { .init() }`; media type via fixed header | supported |
 | `text/plain`, XML | treated as raw `Data` + note | degraded |
-| `required: false` body | unsupported (error / generate non-optional with warning) | unsupported |
+| `required: false` form without required fields | `body` defaults to `Body()` | supported |
+| other `required: false` body | unsupported (error / skip op) | unsupported |
 
 ### 5.5 Responses (one `Response`, one `ErrorResponse`, exact status dispatch)
 Response media selection: `application/json` → `*+json` → none/other. A non-JSON success body → `Data`.
@@ -295,7 +297,8 @@ Models are `Codable, Hashable, Sendable`, properties `var`, explicit memberwise 
 | `oneOf` / `anyOf` | try each alternative, checking enum alternatives and distinct enum tags. Require one match for `oneOf` and preserve overlapping `anyOf` matches in `.multiple` | supported |
 | `oneOf` / `anyOf` pairing one type with `null` | use `T?` for nullable fields and JSON response payloads, including error and status cases | supported |
 | `discriminator.mapping` | no mapping-based dispatch | unsupported |
-| `allOf` and recursive schemas | generation diagnostic | unsupported |
+| recursive schemas | a cycle counts only if values are stored inline, so arrays and dictionaries end it. Unions in a cycle become `indirect enum`; `@Indirect` wraps the properties of the struct cycles that remain. An alias or union made only of itself is a generation diagnostic | supported |
+| `allOf` | generation diagnostic | unsupported |
 | inline object in property `owner` | nested `Pet.Owner` | supported |
 | inline object as array item of `tags` | nested `Pet.TagsItem` | supported |
 | inline enum in property/parameter | nested `Pet.Status` / `ListPetsEndpoint.Status` | supported |
@@ -797,13 +800,12 @@ extension Petstore {
         // custom Codable: integers are tried before doubles; objects encode with sorted keys
     }
 
-    /// Boxes a recursive property so a struct can contain its own type.
+    /// Stores a value separately, so that a type can contain itself.
     @propertyWrapper
-    public indirect enum Indirect<Value: Codable & Hashable & Sendable>: Codable, Hashable, Sendable {
+    public indirect enum Indirect<Value: Hashable & Sendable>: Hashable, Sendable {
         case value(Value)
-        // wrappedValue get/set; Codable passthrough via singleValueContainer;
-        // KeyedDecodingContainer.decode(Indirect<T?>.Type, forKey:) treats a missing key as nil;
-        // KeyedEncodingContainer.encode(Indirect<T?>, forKey:) omits nil
+        // init(wrappedValue:), wrappedValue get/set. Not Codable: a struct with a wrapped
+        // property has explicit init(from:) and encode(to:), which read the wrapped value.
     }
 
     /// Sends a `Data` body unchanged.
