@@ -44,6 +44,14 @@ indirect enum TypeRef: Equatable {
         }
     }
 
+    /// The type inside any arrays, dictionaries, and optionals.
+    var element: TypeRef {
+        switch self {
+        case .array(let item), .optional(let item), .dictionary(let item): return item.element
+        default: return self
+        }
+    }
+
     var unwrapped: TypeRef {
         if case .optional(let item) = self { return item }
         return self
@@ -59,11 +67,20 @@ struct Property {
     var presence: Presence
     var docs: [String] = []
     var deprecated = false
-    var commaSeparated = false
+    var queryStyle = QueryStyle.form
+    /// Whether the value is stored separately. See `Module.chooseIndirectStorage(limit:)`.
+    var isIndirect = false
 
     var storageName: String {
         deprecated ? "_" + name.replacingOccurrences(of: "`", with: "") : name
     }
+}
+
+enum QueryStyle {
+    /// A scalar, or an array that repeats its key.
+    case form
+    case commaSeparated
+    case deepObject
 }
 
 struct EnumValue {
@@ -100,10 +117,18 @@ struct ParameterConformance {
 
 struct TypeDecl {
     enum Kind {
-        case structure, openEnum, closedEnum, statusUnion
+        case structure, openEnum, closedEnum, unknownCaseEnum, statusUnion
         case alias(TypeRef)
         case union(exclusive: Bool, variants: [TypeRef?])
         case booleanLiteral(Bool)
+
+        /// Whether decoding accepts undeclared values, so only `knownValues` tells them apart.
+        var acceptsUnknownValues: Bool {
+            switch self {
+            case .openEnum, .unknownCaseEnum: return true
+            default: return false
+            }
+        }
     }
     var name: String
     var kind: Kind
@@ -111,6 +136,11 @@ struct TypeDecl {
     var namingTarget: NameTarget? = nil
     var properties: [Property] = []
     var additionalProperties: TypeRef?
+    /// Whether a union stores its payload separately. See `Module.chooseIndirectStorage(limit:)`.
+    var isIndirect = false
+    /// Whether the type is only ever sent, in a form or a query. Without decoding, a large
+    /// API's request types compile much faster.
+    var isEncodeOnly = false
 
     var dependencies: [TypeRef] {
         var types = properties.map(\.type) + outcomes.compactMap(\.payload)
@@ -128,6 +158,15 @@ struct TypeDecl {
     var nested: [TypeDecl] = []
     var docs: [String] = []
     var deprecated = false
+
+    var conformances: String { (isEncodeOnly ? "Encodable" : "Codable") + ", Hashable, Sendable" }
+
+    func encodeOnly() -> TypeDecl {
+        var result = self
+        result.isEncodeOnly = true
+        result.nested = nested.map { $0.encodeOnly() }
+        return result
+    }
 }
 
 struct EnvironmentDecl {
@@ -170,6 +209,9 @@ struct EndpointDecl {
     var queryParams: [Property] = []
     var headerParams: [Property] = []
     var body: TypeRef?
+    /// How to write a form body, or nil for JSON.
+    var bodyForm: FormStyles?
+    var bodyIsOptional = false
     var response: TypeRef = .void
     var errorResponse: TypeRef?
     var responseOutcomes: [StatusOutcome] = []
@@ -195,6 +237,7 @@ struct Module {
     var usesDate = false
     var usesJSONValue = false
     var usesOpenRecords = false
+    var usesIndirect = false
     var parameterConformances: [ParameterConformance] = []
 
     var declarationsByName: [String: TypeDecl] {
@@ -213,8 +256,28 @@ struct Module {
         return declarations
     }
 
-    /// Resolve Date use through aliases and nested declarations once per named
-    /// type. Memoization also keeps a shared acyclic component graph linear.
+    /// The declarations that hold a Date, directly or through another declaration.
+    private func declarationsInvolvingDate(_ declarations: [String: TypeDecl]) -> Set<String> {
+        var dependents: [String: [String]] = [:]
+        var pending: [String] = []
+        var result: Set<String> = []
+        for (name, declaration) in declarations {
+            for type in declaration.dependencies {
+                switch type.element {
+                case .date: if result.insert(name).inserted { pending.append(name) }
+                case .named(let dependency): dependents[dependency, default: []].append(name)
+                default: break
+                }
+            }
+        }
+        while let name = pending.popLast() {
+            for dependent in dependents[name] ?? [] where result.insert(dependent).inserted {
+                pending.append(dependent)
+            }
+        }
+        return result
+    }
+
     mutating func resolveDateUsage() {
         let declarations = declarationsByName
         func containsJSON(_ type: TypeRef) -> Bool {
@@ -227,25 +290,19 @@ struct Module {
         }
         usesOpenRecords = declarations.values.contains { $0.additionalProperties != nil }
         usesJSONValue = declarations.values.contains {
-            if case .union(false, _) = $0.kind { return true }
+            if case .union(false, _) = $0.kind, !$0.isEncodeOnly { return true }
             return $0.dependencies.contains(where: containsJSON)
         } || endpoints.contains {
-            [$0.body, $0.response, $0.errorResponse].compactMap { $0 }.contains(where: containsJSON)
+            ([$0.body, $0.response, $0.errorResponse].compactMap { $0 } + $0.queryParams.map(\.type))
+                .contains(where: containsJSON)
         }
-        var memo: [String: Bool] = [:]
+        let dated = declarationsInvolvingDate(declarations)
         func involvesDate(_ type: TypeRef) -> Bool {
             switch type {
             case .date: return true
             case .array(let element), .optional(let element), .dictionary(let element):
                 return involvesDate(element)
-            case .named(let name):
-                if let result = memo[name] { return result }
-                // Cycles are rejected before this phase; this sentinel is defensive.
-                memo[name] = false
-                guard let declaration = declarations[name] else { return false }
-                let result = declaration.dependencies.contains(where: involvesDate)
-                memo[name] = result
-                return result
+            case .named(let name): return dated.contains(name)
             default: return false
             }
         }
@@ -255,7 +312,7 @@ struct Module {
             case .named(let name):
                 guard let declaration = declarations[name] else { return nil }
                 switch declaration.kind {
-                case .openEnum, .closedEnum: return name
+                case .openEnum, .closedEnum, .unknownCaseEnum: return name
                 case .alias(let target): return enumDeclaration(target)
                 default: return nil
                 }
@@ -264,7 +321,8 @@ struct Module {
         }
         var conforming: Set<String> = []
         for endpoint in endpoints {
-            for property in endpoint.pathParams + endpoint.queryParams {
+            for property in endpoint.pathParams + endpoint.queryParams
+            where property.queryStyle != .deepObject {
                 if let name = enumDeclaration(property.type),
                     conforming.insert(name).inserted
                 {
@@ -280,7 +338,10 @@ struct Module {
         // RFC 3339 helper only if a retained schema or endpoint actually uses Date.
         usesDate = schemas.contains { involvesDate(.named(namespace + "." + $0.name)) }
         for index in endpoints.indices {
-            endpoints[index].bodyUsesDate = endpoints[index].body.map(involvesDate) ?? false
+            // The form encoder writes dates itself.
+            endpoints[index].bodyUsesDate =
+                endpoints[index].bodyForm == nil
+                && endpoints[index].body.map(involvesDate) ?? false
             endpoints[index].responseUsesDate = involvesDate(endpoints[index].response)
             endpoints[index].errorUsesDate =
                 endpoints[index].errorResponse.map(involvesDate) ?? false

@@ -239,6 +239,43 @@ struct TokenEndpoint: Endpoint {
 }
 ```
 
+For nested values, or to send a whole type as a form, see <doc:Examples#Form-body>.
+
+### Nested query parameters
+
+`.deepObject` writes an object or an array with brackets. The value is any `Encodable` type:
+
+```swift
+struct ChargesEndpoint: Endpoint {
+    typealias Server = ApiServer
+
+    static let definition: Definition<ChargesEndpoint> = Definition(
+        method: .get,
+        path: "charges",
+        parameters: [
+            .deepObject("created", path: \.created)
+        ]
+    )
+
+    struct Response: Decodable {
+        let ids: [String]
+    }
+
+    struct Range: Encodable {
+        var gte: Int?
+        var lt: Int?
+    }
+
+    struct ParameterComponents {
+        let created: Range?
+    }
+
+    let parameterComponents: ParameterComponents
+}
+
+// https://api.example.com/charges?created[gte]=1700000000, with the brackets percent-encoded
+```
+
 ### Headers
 
 `.field` reads a value from ``Endpoint/HeaderComponents``, and `.fieldValue` sends a fixed value. Define your own ``Header`` names by extending the type, or use a string literal:
@@ -302,6 +339,42 @@ let created = try await URLSession.shared.response(
     with: CreateArticleEndpoint(body: .init(title: "Hello", text: "..."))
 )
 ```
+
+### Form body
+
+Set ``Endpoint/bodyEncoder`` to ``FormEncoder`` to send the body as `application/x-www-form-urlencoded`. Nested values use brackets:
+
+```swift
+struct CreateCustomerEndpoint: Endpoint {
+    typealias Server = ApiServer
+
+    static let definition: Definition<CreateCustomerEndpoint> = Definition(
+        method: .post,
+        path: "customers"
+    )
+
+    struct Body: Encodable {
+        let name: String
+        let metadata: [String: String]
+        let locales: [String]
+    }
+
+    struct Response: Decodable {
+        let id: String
+    }
+
+    let body: Body
+
+    static var bodyEncoder: FormEncoder { FormEncoder() }
+}
+
+// locales[0]=en&metadata[plan]=pro&name=Ana, with the brackets percent-encoded
+let customer = try await URLSession.shared.response(
+    with: CreateCustomerEndpoint(body: .init(name: "Ana", metadata: ["plan": "pro"], locales: ["en"]))
+)
+```
+
+`FormEncoder(style: .form)` repeats the name for each element of an array instead, such as `locales=en&locales=fr`, and sends objects as JSON text.
 
 ### Multipart upload
 

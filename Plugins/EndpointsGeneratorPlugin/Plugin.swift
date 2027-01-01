@@ -23,6 +23,7 @@ private struct Specification {
     let url: URL
     let stem: String
     let configuration: URL?
+    let parts: Int
 }
 
 private let asciiCaseOffset = UInt8(ascii: "a") - UInt8(ascii: "A")
@@ -47,8 +48,19 @@ private func validIdentifier(_ value: String) -> Bool {
         }
 }
 
-private func generatedNames(stem: String) -> [String] {
-    ["Server", "Schemas", "Endpoints", "Support"].map { stem + "." + $0 + ".generated.swift" }
+/// The number of files to divide the schemas into, and the endpoints. Most documents need
+/// one. A build command declares its outputs before it runs, so the count comes from the
+/// document's size. The generator writes exactly this many, even if the document has changed.
+private func partCount(_ url: URL) -> Int {
+    let path = url.resolvingSymlinksInPath().path
+    let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber
+    return min(16, 1 + (size?.intValue ?? 0) / 500_000)
+}
+
+private func generatedNames(stem: String, parts: Int) -> [String] {
+    let numbers = [""] + (1..<parts).map { String($0 + 1) }
+    let names = ["Server", "Support"] + numbers.flatMap { ["Schemas" + $0, "Endpoints" + $0] }
+    return names.map { stem + "." + $0 + ".generated.swift" }
 }
 
 private func makeCommands(
@@ -61,11 +73,11 @@ private func makeCommands(
         lhs.path.utf8.lexicographicallyPrecedes(rhs.path.utf8)
     }) {
         let name = url.lastPathComponent
-        let parts = name.components(separatedBy: ".")
-        let bare = parts.count == 2 && parts[0] == "openapi"
-        let named = parts.count >= 3 && parts[parts.count - 2] == "openapi"
+        let components = name.components(separatedBy: ".")
+        let bare = components.count == 2 && components[0] == "openapi"
+        let named = components.count >= 3 && components[components.count - 2] == "openapi"
         guard bare || named || name.contains(".openapi.") else { continue }
-        guard ["json", "yaml", "yml"].contains(parts.last ?? ""), bare || parts.count == 3 else {
+        guard ["json", "yaml", "yml"].contains(components.last ?? ""), bare || components.count == 3 else {
             Diagnostics.error(
                 "Invalid OpenAPI filename '\(name)'; rename the file to "
                     + "<Stem>.openapi.yaml, .yml, or .json; the stem becomes the Swift namespace"
@@ -73,7 +85,7 @@ private func makeCommands(
             invalid = true
             continue
         }
-        let stem = bare ? "API" : parts[0]
+        let stem = bare ? "API" : components[0]
         guard validIdentifier(stem) else {
             Diagnostics.error(
                 "Invalid OpenAPI stem '\(stem)' (the stem becomes the Swift namespace); "
@@ -82,7 +94,8 @@ private func makeCommands(
             invalid = true
             continue
         }
-        for output in generatedNames(stem: stem) {
+        let parts = partCount(url)
+        for output in generatedNames(stem: stem, parts: parts) {
             for file in files where file != url
                 && asciiLower(file.lastPathComponent) == asciiLower(output)
             {
@@ -117,7 +130,8 @@ private func makeCommands(
                     + "product as a dependency of target '\(targetName)'")
             invalid = true
         }
-        specifications.append(Specification(url: url, stem: stem, configuration: configuration))
+        specifications.append(
+            Specification(url: url, stem: stem, configuration: configuration, parts: parts))
     }
     guard !invalid else { return [] }
     let generatedRoot = workDirectory.appendingPathComponent("GeneratedSources")
@@ -149,20 +163,19 @@ private func makeCommands(
     }
     return try specifications.map { specification in
         let directory = generatedRoot.appendingPathComponent(specification.stem)
-        // The plugin owns this directory. Remove outputs from the old naming
-        // convention while planning, before a build system can discover them.
-        for name in generatedNames(stem: specification.stem) {
-            let legacy = directory.appendingPathComponent(
-                name.replacingOccurrences(of: ".generated.swift", with: ".swift"))
-            if FileManager.default.fileExists(atPath: legacy.path) {
-                try FileManager.default.removeItem(at: legacy)
-            }
+        // The plugin owns this directory. Remove outputs from the old naming convention, or
+        // from a larger document, while planning, before a build system can discover them.
+        let names = generatedNames(stem: specification.stem, parts: specification.parts)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        where name.hasSuffix(".swift") && !names.contains(name) {
+            try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
         var arguments = [
             "generate", "--spec", specification.url.path,
             "--stem", specification.stem, "--output-dir", directory.path,
             "--generation-cache", generationCache.path,
         ]
+        if specification.parts > 1 { arguments += ["--parts", String(specification.parts)] }
         var inputs = [specification.url]
         if let configuration = specification.configuration {
             let swiftcURL = try swiftc()
@@ -172,7 +185,7 @@ private func makeCommands(
             ]
             inputs.append(configuration)
         }
-        let outputs = generatedNames(stem: specification.stem).map { name in
+        let outputs = names.map { name in
             directory.appendingPathComponent(name)
         }
         return .buildCommand(

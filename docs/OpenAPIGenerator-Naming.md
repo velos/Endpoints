@@ -366,13 +366,13 @@ func camel(_ wire: String, upper: Bool, acronyms: [String]) -> String? {
 
 Rules, in order:
 1. **Input** is the wire name, or `specName` when present, or the `.custom` context's current spelling.
-2. **Tokenise** as above. Split on lowercase → uppercase, uppercase → uppercase → lowercase (before the second capital), and digit → uppercase → lowercase (before the capital). Digits otherwise attach to the token in progress. Thus `HTTP2|Status`, `UTF8|String`, `v2|Beta`, but `2FA` is one token and becomes `_2fa` in lower camel case. `IDs` → `I`,`Ds` (the last capital before a lowercase run starts the next token), yielding `iDs`/`IDs`: documented wart, fix with a rename or acronym `"IDs"`.
+2. **Tokenise** as above. Split on lowercase → uppercase, uppercase → uppercase → lowercase (before the second capital), and digit → uppercase → lowercase (before the capital). Digits otherwise attach to the token in progress. Thus `HTTP2|Status`, `UTF8|String`, `v2|Beta`, but `2FA` is one token and becomes `_2fa` in lower camel case. **Revised in 0.3.0:** a `+` directly before a digit is the token `plus`, and a `-` at the start directly before a digit is `minus` (`GMT+1` → `gmtPlus1`, `-1` → `minus1`), because dropping the sign made opposite values collide. `IDs` → `I`,`Ds` (the last capital before a lowercase run starts the next token), yielding `iDs`/`IDs`: documented wart, fix with a rename or acronym `"IDs"`.
 3. **Screaming case**: when the whole name has no lowercase ASCII letter, every token is lowercased before casing (`IN_PROGRESS` → `inProgress`, `HTTP_2_STATUS` → `http2Status`/`Http2Status`). Otherwise all-uppercase tokens are kept as runs (`userID`, `HTTPStatus` → member `httpStatus`, type `HTTPStatus`).
 4. **Acronyms**: whole-token, case-insensitive match; spelled as listed; the first member token is always all-lowercase (`url_string` → `urlString`, `image_url` → `imageURL`). Entries must be non-empty `[A-Za-z0-9]+`; two entries equal under ASCII lowercase → config error "duplicate acronym". Interiors never match (`IDs`, `URLs`).
 5. **Casing**: types and operations join capitalised tokens (first letter uppercased, rest of token unchanged); members lower the first token as shown and capitalise the rest.
 6. **Leading digit** → `_` prefix. Leading/trailing/multiple separators vanish (`__private` → `` `private` ``, `a..b` → `aB`).
 7. **Empty results**: no tokens (empty string, punctuation-only like `---`, non-ASCII-only like `東京`) → `nil` → `empty` for enum raw values, otherwise an error unless a rename applies.
-8. **Keywords**: members get backticks; a type equal to a keyword or `Type`/`Protocol`/`Self`/`Any` is an error. The keyword set is the one in `Naming.swift` today, moved to the library.
+8. **Keywords**: members get backticks; a component type equal to a keyword or `Type`/`Protocol`/`Self`/`Any` is an error. **Revised in 0.3.0:** an *inline* type with such a derived name gets the fixed suffix `Value` (`Pet.TypeValue`), whichever strategy produced it. The same suffix applies to an inline type named after an entry of `namespaceReserved` (`Event.DataValue`). The document's author named a property, not a type, and large specs hit this hundreds of times. Renames win and are still validated, and a resulting collision is still an error. The keyword set is the one in `Naming.swift` today, moved to the library.
 9. **Operations**: with `operationId`, the id is the input. Without one, the input is constructed as `method.rawValue + " " + path` where each `{name}` in the path is replaced by `" By " + name + " "` (`GET /pets/{pet_id}/photos.json` → `"get /pets/ By pet_id /photos.json"` → tokens `get`,`pets`,`By`,`pet`,`id`,`photos`,`json` → `GetPetsByPetIdPhotosJson`), then `Endpoint` is appended after resolution (renames supply the name without the suffix).
 10. **Integer enum values**: `value<N>` / `valueMinus<N>` as today; `x-enum-varnames` and renames override.
 11. **Environments**: `servers[].description` or `server<N>` through `environmentNamingStrategy`.
@@ -422,7 +422,8 @@ Expanded table (default configuration unless stated; "today" = current branch, p
 | `foo_bar`, `foo-bar`, `fooBar` in one scope | property | three names | **collision**: `fooBar` ← `foo_bar`, `foo-bar`, `fooBar` | | no collision (`foo_bar`, `foo_bar` ← collision between `foo_bar` and `foo-bar`!) |
 | `_id` and `id` in one scope | property | two names | **collision** `id` | | `_id`, `id` |
 | `""` and `"empty"` in one enum | enum case | collision | **collision** `empty` | | collision |
-| `Type` | type | error | error | | error |
+| `Type` | component type | error | error | | error |
+| `type` | inline type | error | `TypeValue` | same | `type` |
 
 Note on the spike discrepancy: the spike DSL lowercased every non-acronym token (`productionUs`); the contract keeps uppercase runs (`productionUS`), consistent with `xRequestID`. The table above is the contract; the reference implementation's test must reproduce every row before §5.7 is frozen.
 

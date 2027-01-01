@@ -40,7 +40,7 @@ while index < arguments.count {
     }
     guard [
         "--spec", "--stem", "--output-dir", "--configuration-json", "--config-swift",
-        "--swiftc", "--config-cache", "--generation-cache",
+        "--swiftc", "--config-cache", "--generation-cache", "--parts",
     ].contains(flag),
         index + 1 < arguments.count,
         !arguments[index + 1].hasPrefix("--"), !options.contains(where: { $0.flag == flag })
@@ -56,6 +56,8 @@ guard let specPath = option("--spec"), let stem = option("--stem"),
 else {
     fail("--spec, --stem, and --output-dir are required")
 }
+let parts = option("--parts").map { Int($0) ?? 0 } ?? 1
+guard (1...99).contains(parts) else { fail("--parts requires a number from 1 through 99") }
 let spec: Data
 let config: Data?
 do { spec = try Data(contentsOf: URL(fileURLWithPath: specPath)) } catch {
@@ -84,7 +86,8 @@ func write(_ files: [GeneratedFile]) {
 ) -> GenerationCache.Inputs? {
     GenerationCache.Inputs(
         executable: CommandLine.arguments[0], stem: stem, specPath: specPath, spec: spec,
-        configurationPath: configurationPath, configuration: configuration, program: program)
+        configurationPath: configurationPath, configuration: configuration, program: program,
+        parts: parts)
 }
 /// Finishes the command if an earlier run had the same inputs.
 @MainActor func reuse(_ inputs: GenerationCache.Inputs?) {
@@ -112,7 +115,7 @@ if let path = option("--config-swift") {
         reuse(inputs)
         result = try Generator.generate(
             spec: spec, swiftConfiguration: program.source, stem: stem,
-            specPath: specPath, configurationPath: path, evaluate: program.evaluate)
+            specPath: specPath, configurationPath: path, parts: parts, evaluate: program.evaluate)
         diagnostics = program.compilerDiagnostics
     } catch let failure as ConfigProgramFailure {
         report(failure.diagnostics)
@@ -124,7 +127,7 @@ if let path = option("--config-swift") {
     reuse(inputs)
     result = Generator.generate(
         spec: spec, config: config, stem: stem, specPath: specPath,
-        configPath: option("--configuration-json"))
+        configPath: option("--configuration-json"), parts: parts)
 }
 diagnostics += result.diagnostics.map(\.formatted)
 report(diagnostics)

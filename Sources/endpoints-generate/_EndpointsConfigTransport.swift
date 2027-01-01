@@ -241,6 +241,13 @@ enum _EndpointsConfigTransport {
         }
         return (json, names)
     }
+    private static func enumStyle(_ style: EnumStyle) -> String {
+        switch style {
+        case .extensible: return "open"
+        case .closed: return "closed"
+        case .unknownCase: return "unknownCase"
+        }
+    }
     static func quote(_ value: String) -> String {
         var out = "\""
         for scalar in value.unicodeScalars {
@@ -307,7 +314,7 @@ enum _EndpointsConfigTransport {
         var fields = [
             "\"version\":1", "\"accessLevel\":" + quote(c.accessLevel.rawValue),
             "\"strict\":" + String(c.strict),
-            "\"enums\":" + quote(c.enums == .closed ? "closed" : "open"),
+            "\"enums\":" + quote(enumStyle(c.enums)),
             "\"acronyms\":" + array(c.acronyms),
         ]
         fields.append("\"excludedHeaders\":" + array(c.excludedHeaders))

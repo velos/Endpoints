@@ -1,0 +1,49 @@
+openapi: 3.1.0
+info: {title: Recursion, version: 1.0.0}
+servers: [{url: 'https://example.com', description: production}]
+paths:
+  /categories/{id}:
+    get:
+      operationId: getCategory
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: OK, content: {application/json: {schema: {$ref: '#/components/schemas/Category'}}}}
+components:
+  schemas:
+    # Directly, through arrays and dictionaries, and deprecated.
+    Category:
+      type: object
+      required: [name, root]
+      properties:
+        name: {type: string}
+        parent: {$ref: '#/components/schemas/Category'}
+        root: {anyOf: [{$ref: '#/components/schemas/Category'}, {type: 'null'}]}
+        replacement: {$ref: '#/components/schemas/Category', deprecated: true}
+        children: {$ref: '#/components/schemas/Categories'}
+        related: {type: object, additionalProperties: {$ref: '#/components/schemas/Category'}}
+    Categories: {type: array, items: {$ref: '#/components/schemas/Category'}}
+    # Through each other, and through an inline object.
+    Author: {type: object, properties: {latest: {$ref: '#/components/schemas/Book'}}}
+    Book:
+      type: object
+      properties:
+        published: {type: string, format: date-time}
+        credits: {type: object, properties: {lead: {$ref: '#/components/schemas/Author'}}}
+    # Through unions, which need no property wrapper.
+    Customer:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+        subscription: {anyOf: [{type: string}, {$ref: '#/components/schemas/Subscription'}]}
+    Subscription:
+      type: object
+      required: [customer]
+      properties:
+        customer: {anyOf: [{type: string}, {$ref: '#/components/schemas/Customer'}]}
+    Expression:
+      oneOf:
+        - {type: number}
+        - {type: array, items: {$ref: '#/components/schemas/Expression'}}
+        - {$ref: '#/components/schemas/Negation'}
+    Negation: {type: object, required: [not], properties: {not: {$ref: '#/components/schemas/Expression'}}}

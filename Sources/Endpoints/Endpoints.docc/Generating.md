@@ -77,6 +77,8 @@ Don't exclude the specification from the target in `Package.swift`. The plugin o
 
 Each specification produces four files, named after the stem: `Petstore.Server.generated.swift`, `Petstore.Schemas.generated.swift`, `Petstore.Endpoints.generated.swift`, and `Petstore.Support.generated.swift`. The `.generated.swift` suffix keeps output filenames distinct from the Swift config on case-insensitive filesystems. The plugin reports an error if a target file matches an output name, ignoring ASCII case. A file is only rewritten when its contents change, so an unchanged specification doesn't cause recompilation.
 
+For a specification larger than 500 KB, the plugin divides the schemas and endpoints into more files, such as `Petstore.Schemas2.generated.swift`, so they can compile in parallel.
+
 The examples in this section come from this specification:
 
 ```yaml
@@ -205,6 +207,21 @@ Optional query and header parameters default to `nil`. The request omits them wh
 
 Query arrays use `style: form`. By default, `["cat", "small"]` produces `tags=cat&tags=small`. Set `explode: false` in the specification to send `tags=cat,small`. The default encoder escapes commas inside a value, so `["a,b", "c"]` becomes `tags=a%2Cb,c`. Both styles preserve element order, skip nil elements, and omit empty arrays.
 
+A query parameter with `style: deepObject` can hold an object, an array, or a union. Brackets address each nested value, so `created: .init(gte: 1)` is sent as `created[gte]=1` and `expand: ["data.customer"]` as `expand[0]=data.customer`. OpenAPI defines `deepObject` only for objects, and array indices are what Stripe and similar APIs accept.
+
+An `application/x-www-form-urlencoded` body is a `Body` type like a JSON one, and the endpoint sets `bodyEncoder` to a ``FormEncoder``. How each field is written follows the document's `encoding`:
+
+| Field | Sent as |
+|---|---|
+| Scalar | `name=Ada` |
+| Array or object with `style: deepObject` | `items[0][price]=p_1`, `address[city]=Oslo` |
+| Array otherwise | A repeated key: `tag=a&tag=b` |
+| Object otherwise | JSON text, which is OpenAPI's default |
+
+A form can't hold `null`, an empty array, or an empty object, so those are left out. If a form body is optional, `body` defaults to an empty one. An operation whose form has no fields has no `body`. When an operation accepts both JSON and a form, the generator uses JSON.
+
+Inline types of form bodies and `deepObject` parameters are only ever sent, so they're `Encodable` rather than `Codable`. Inline types of JSON bodies, and all schemas in `components.schemas`, are `Codable`.
+
 An operation with `security: []` declares `static var auth: NoAuth { NoAuth() }`, so it skips the server's authentication.
 
 ### Models
@@ -244,7 +261,7 @@ extension Petstore {
 
 Properties that aren't required are optional, left out of the JSON when `nil`, and default to `nil` in the initializer. `owner_name` is required but allows `null`, so it's a `String?` that must be present in the JSON and is encoded as `null` when it's `nil`. A property that is optional and also allows `null` is a plain optional: a missing key and `null` both decode as `nil`.
 
-Inline objects and enums become nested types, such as `Pet.Status`. Formats map to these types:
+Inline objects and enums become nested types, such as `Pet.Status`. Swift doesn't allow a nested type named `Type`, `Self`, `Protocol`, or `Any`, and the generated code needs names such as `Data`, `Method`, and `Header`. Inline types with those names get a `Value` suffix: the inline enum of a `type` property is `Pet.TypeValue`. Use a rename to choose another name. Formats map to these types:
 
 | Schema | Swift |
 |---|---|
@@ -293,7 +310,29 @@ case nil:
 }
 ```
 
-To generate Swift enums that reject unknown values instead, set `enums: .closed` in the configuration.
+To switch over every case instead, set `enums: .unknownCase` in the configuration. This generates Swift enums that keep unknown values in a case of their own:
+
+```swift
+enum Status: RawRepresentable, Codable, Hashable, Sendable {
+    case available
+    case pending
+    case sold
+    /// A value that the OpenAPI document doesn't declare.
+    case unknown(raw: String)
+
+    // init(rawValue:), rawValue, and knownValues
+}
+
+switch status {
+case .available: showAvailable()
+case .pending, .sold: showUnavailable()
+case .unknown(let raw): log("New status: \(raw)")
+}
+```
+
+When the API adds a value and you update the document, the compiler points to each `switch` that needs it. If the document itself declares a value named `unknown`, it decodes as `.unknown(raw: "unknown")`. Rename that value to give it its own case.
+
+To generate Swift enums that reject unknown values, set `enums: .closed`.
 
 ### Responses with several status codes
 
@@ -399,13 +438,14 @@ Generated names follow Swift conventions by default. Types and endpoints are upp
 | Enum value `2fa_required` | `_2faRequired` |
 | Enum value `""` | `empty` |
 | Integer enum values `-1`, `42` | `valueMinus1`, `value42` |
+| Enum values `GMT+1`, `-1` | `gmtPlus1`, `minus1` |
 | `operationId: list_orders` | `ListOrdersEndpoint` |
 | `GET /pets/{pet_id}` without an `operationId` | `GetPetsByPetIdEndpoint` |
 | Server description `Production US` | `productionUS` |
 
 Wire names never change. `CodingKeys`, parameter names, header names, and enum raw values keep the server's spelling, as in `case ownerName = "owner_name"`.
 
-Only ASCII letters, digits, and underscores are used in names. Every other character separates words, so naming doesn't depend on Unicode tables. A name with no ASCII letters or digits, such as a schema named `東京`, is an error until you rename it.
+Only ASCII letters, digits, and underscores are used in names. Every other character separates words, so naming doesn't depend on Unicode tables. The exceptions are a `+` before a digit and a `-` at the start before a digit, which are spelled out because `+1` and `-1` would otherwise have the same name. A name with no ASCII letters or digits, such as a schema named `東京`, is an error until you rename it.
 
 The generator never adds a suffix to make names unique. Two names that collide, or a name that clashes with a type the generated code uses, such as a schema named `Date`, are errors. The error suggests a rename to add to your configuration.
 
@@ -451,7 +491,7 @@ let petstoreConfiguration = EndpointsConfiguration { configuration in
 | `schemaOverrides` | `[:]` | Map wire identities to existing Swift types or explicitly leave out properties. |
 | `errorResponseType` | `nil` | Use one application error type across operations in place of generated error outcomes. |
 | `nonisolatedTypes` | `false` | Emit `nonisolated` type declarations for Swift 6.2+ clients with default main actor isolation. |
-| `enums` | `.extensible` | `.closed` generates Swift enums that fail to decode unknown values. |
+| `enums` | `.extensible` | `.unknownCase` generates Swift enums with an `unknown(raw:)` case. `.closed` generates Swift enums that fail to decode unknown values. |
 | `strict` | `true` | When `false`, unsupported constructs are warnings and are skipped. See <doc:Generating#Unsupported-constructs>. |
 
 `server` takes one of three values:
@@ -497,7 +537,7 @@ A custom closure receives a `NameContext` and returns a name, or `nil`. The cont
 operationNamingStrategy: .custom { $0.removingPrefix("legacy_").upperCamelCased }
 ```
 
-Returning `nil` is an error unless a rename supplies the name. The generator checks every name the strategy returns. Member names that are Swift keywords are escaped with backticks. Type names that are keywords, and names that aren't valid identifiers, are errors.
+Returning `nil` is an error unless a rename supplies the name. The generator checks every name the strategy returns. Member names that are Swift keywords are escaped with backticks. Names of schemas in `components.schemas` that are keywords, and names that aren't valid identifiers, are errors. Nested types named after a keyword, or after a type the generated code uses, get a `Value` suffix.
 
 ### Acronyms
 
@@ -707,6 +747,38 @@ Typed `additionalProperties` produce dictionaries. Objects with both declared an
 
 Use `.inline(.variant(index: 0, of: "Problem"))` to name the first inline alternative and `.inline(.additionalProperties(of: "Labels"))` to name an inline dictionary value type.
 
+### Recursive and very large schemas
+
+A schema can contain itself, directly or through other schemas. Swift needs part of such a value stored separately, and the generator arranges that without changing how you use the type. A union in the cycle becomes an `indirect enum`. A property that closes a cycle between structs gets an `@Indirect` property wrapper, which you read and write like any other property:
+
+```swift
+struct Category: Codable, Hashable, Sendable {
+    var name: String
+    @Indirect var parent: Shop.Category?
+}
+```
+
+A schema that refers only to itself, such as an array of itself, has no Swift equivalent and is unsupported. So is a union with itself as an alternative.
+
+The generator uses the same two tools when a type would hold more than 64 fields, counting those of the structs inside it. Swift stores nested structs inline, so some of Stripe's schemas would otherwise take hundreds of kilobytes per value, which can overflow the stack of a background thread.
+
+### Large specifications
+
+A specification such as Stripe's, with 6 MB of YAML and about 600 operations, generates hundreds of thousands of lines. It can take minutes to generate and compile for the first time. Put it in a target of its own, so that it's only compiled again when the specification or its configuration changes, and limit `operations` to those you call:
+
+```swift
+// endpoints-configuration-version: 1
+import EndpointsGeneratorConfig
+
+let stripeConfiguration = EndpointsConfiguration(
+    accessLevel: .public,
+    operations: OperationFilter(include: ["*Customers*", "*PaymentIntents*"]),
+    enums: .unknownCase
+)
+```
+
+Schemas in `components.schemas` are generated even if no operation uses them.
+
 ### Unsupported constructs
 
 A construct the generator doesn't support yet is reported as "Unsupported". By default that's an error. With `strict: false`, it's a warning, and the generator skips the construct, which is a property, a parameter, or an operation, along with anything that depends on it. In an object that also allows additional properties, a skipped property is kept in `additionalProperties` if those are untyped. If they have a type, the whole schema is skipped, because the skipped property's value might not match it.
@@ -714,11 +786,10 @@ A construct the generator doesn't support yet is reported as "Unsupported". By d
 The generator doesn't support these yet:
 
 - `allOf` schemas.
-- Recursive schemas, including recursion through arrays.
 - Enums whose values aren't strings or integers, except a single Boolean literal.
-- Request bodies other than a required JSON body, including form, multipart, and binary bodies.
+- Multipart and binary request bodies, optional JSON bodies, and optional forms with required fields.
 - Cookie parameters, `querystring` parameters, and parameters that use `content`.
-- Object parameters, query styles other than `form`, and `allowReserved: true`.
+- Object parameters without `style: deepObject`, query styles other than `form` and `deepObject`, and `allowReserved: true`.
 - `OPTIONS`, `TRACE`, and `QUERY` operations.
 - Operations without a success or `default` response.
 

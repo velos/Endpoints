@@ -116,6 +116,12 @@ public enum EnumStyle: Sendable {
     case extensible
     /// A Swift enum whose decoding rejects unknown raw values.
     case closed
+    /// A Swift enum with an `unknown(raw:)` case that preserves unknown values, so a
+    /// `switch` can cover every case.
+    ///
+    /// A declared value whose name is `unknown` uses the same case. Rename it to give it a
+    /// case of its own.
+    case unknownCase
 }
 /// An environment supported by the runtime’s `TypicalEnvironments`.
 public enum ServerEnvironment: String, Hashable, Sendable {
@@ -511,7 +517,7 @@ package enum Naming {
             + "CaseIterable RawRepresentable Decoder Encoder DecodingError EncodingError "
             + "KeyedDecodingContainer KeyedEncodingContainer Endpoint Definition Header "
             + "HeaderField Parameter PathTemplate Method NoAuth EmptyCodable JSONEncoder "
-            + "JSONDecoder HTTPResponseJSONDecoder MultipartFormEncoder MultipartFormFile "
+            + "JSONDecoder HTTPResponseJSONDecoder FormEncoder MultipartFormEncoder MultipartFormFile "
             + "MultipartFormJSON EncoderType DecoderType ParameterRepresentable "
             + "PathRepresentable ServerDefinition TypicalEnvironments")
             .split(separator: " ").map(String.init))
@@ -543,6 +549,12 @@ package enum Naming {
             let c = bytes[i]
             guard ASCII.isAlnum(c) else {
                 flush()
+                // Without its sign, a number reads the same as its opposite: `GMT+1` and
+                // `GMT-1`, or `+1` and `-1`. A minus is a separator except at the start.
+                if i + 1 < bytes.count, ASCII.isDigit(bytes[i + 1]) {
+                    if c == UInt8(ascii: "+") { result.append("plus") }
+                    if c == UInt8(ascii: "-"), i == 0 { result.append("minus") }
+                }
                 continue
             }
             if let p = token.last,

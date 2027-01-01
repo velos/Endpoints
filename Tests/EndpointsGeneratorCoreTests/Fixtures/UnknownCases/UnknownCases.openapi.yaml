@@ -1,0 +1,31 @@
+openapi: 3.1.0
+info: {title: Unknown Cases, version: 1.0.0}
+servers: [{url: 'https://example.com', description: production}]
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      parameters:
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/Status'}}
+        - {name: priority, in: query, schema: {type: array, items: {$ref: '#/components/schemas/Priority'}}}
+      responses:
+        '204': {description: Empty}
+components:
+  schemas:
+    Status: {type: string, enum: [available, on-hold, class, 'say "hi"']}
+    Priority: {type: integer, enum: [-1, 0, 1]}
+    Level: {type: integer, format: int32, enum: [1, 2]}
+    # The declared value shares the `unknown(raw:)` case.
+    Health: {type: string, enum: [good, unknown]}
+    OnlyUnknown: {type: string, enum: [UNKNOWN]}
+    Pet:
+      type: object
+      required: [status, previous]
+      properties:
+        status: {$ref: '#/components/schemas/Status'}
+        previous: {type: [string, 'null'], enum: [sold, null]}
+        type: {type: string, enum: [cat, dog]}
+    Owner:
+      oneOf:
+        - {type: object, required: [kind], properties: {kind: {type: string, enum: [user]}}}
+        - {type: object, required: [kind], properties: {kind: {type: string, enum: [team]}}}

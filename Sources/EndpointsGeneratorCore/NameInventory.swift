@@ -33,6 +33,17 @@ enum Resolution: Equatable {
     case unresolved(String)
 }
 
+/// An inline type takes its property's or parameter's name. `type` and `self` would give it
+/// a name that Swift can't declare, and `data` and `method` one that hides a type the
+/// generated code uses. The author can't fix that in the document. Component names stay
+/// errors, because the document chose them as type names.
+private func inlineTypeName(_ candidate: String, for target: NameTarget) -> String {
+    guard case .type(.inline) = target,
+        Naming.keywords.contains(candidate) || Naming.namespaceReserved.contains(candidate)
+    else { return candidate }
+    return candidate + "Value"
+}
+
 protocol NameResolver {
     func resolve(_ requests: [NameRequest], config: Configuration, source: Source)
         -> NameResolutions
@@ -94,6 +105,7 @@ struct DeclarativeNameResolver: NameResolver {
             }
             if let candidate = matches.first?.replacement
                 ?? config.settings.strategy(for: request.target).name(for: context)
+                    .map({ inlineTypeName($0, for: request.target) })
             {
                 do {
                     result.values[request.target] = .name(
@@ -276,7 +288,7 @@ struct NameInventory {
                 }
                 if let request = operation.requestBody,
                     let body = try? lookup.resolve(request, at: pointer + "/requestBody"),
-                    let input = try? jsonRequestBody(body, lookup: lookup)
+                    let input = try? requestBody(body, lookup: lookup)
                 {
                     schemaNames(
                         input.schema, id: .inline(.body(id)), suggested: "Body",

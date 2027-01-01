@@ -1,0 +1,85 @@
+openapi: 3.0.0
+info: {title: Forms, version: 1.0.0}
+servers: [{url: 'https://example.com', description: production}]
+paths:
+  /customers:
+    get:
+      operationId: listCustomers
+      parameters:
+        - name: created
+          in: query
+          style: deepObject
+          explode: true
+          schema:
+            anyOf:
+              - {type: object, properties: {gte: {type: integer}, lt: {type: integer}}}
+              - {type: integer}
+        - {name: expand, in: query, style: deepObject, explode: true, schema: {type: array, items: {type: string}}}
+        - {name: metadata, in: query, style: deepObject, schema: {type: object, additionalProperties: {type: string}}}
+        - {name: since, in: query, style: deepObject, deprecated: true, schema: {type: object, properties: {at: {type: string, format: date-time}}}}
+        - {name: limit, in: query, schema: {type: integer}}
+      # An optional form without fields has nothing to send.
+      requestBody:
+        content:
+          application/x-www-form-urlencoded: {schema: {type: object, properties: {}, additionalProperties: false}}
+      responses: {'204': {description: Empty}}
+    post:
+      operationId: createCustomer
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            encoding:
+              address: {style: deepObject, explode: true}
+              items: {style: deepObject, explode: true}
+              metadata: {style: deepObject, explode: true}
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: {type: string}
+                # A reserved type name.
+                method: {type: string, enum: [card, bank]}
+                starts: {type: string, format: date-time}
+                address:
+                  type: object
+                  required: [line1]
+                  properties: {line1: {type: string}, postal_code: {type: string}}
+                items:
+                  type: array
+                  items: {type: object, properties: {price: {type: number}, tags: {type: array, items: {type: string}}}}
+                metadata:
+                  anyOf:
+                    - {type: object, additionalProperties: {type: string}}
+                    - {type: string, enum: ['']}
+      responses: {'204': {description: Empty}}
+  /messages:
+    post:
+      operationId: sendMessage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data: {schema: {type: object}}
+          application/x-www-form-urlencoded:
+            encoding:
+              filter: {style: deepObject}
+              details: {contentType: application/json}
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: {type: string}
+                media: {type: array, items: {type: string, format: uri}}
+                filter: {type: object, properties: {kind: {type: string}}}
+                details: {$ref: '#/components/schemas/Details'}
+                extra: {}
+      responses: {'204': {description: Empty}}
+  /labels:
+    put:
+      operationId: replaceLabels
+      requestBody:
+        content:
+          application/x-www-form-urlencoded: {schema: {type: object, additionalProperties: {type: string}}}
+      responses: {'204': {description: Empty}}
+components:
+  schemas:
+    Details: {type: object, properties: {count: {type: integer}, at: {type: string, format: date-time}}}

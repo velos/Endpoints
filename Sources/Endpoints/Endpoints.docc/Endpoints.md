@@ -71,6 +71,7 @@ To generate endpoints from an OpenAPI document instead of writing them, see <doc
 - ``DecoderType``
 - ``HTTPResponseJSONDecoder``
 - ``EmptyCodable``
+- ``FormEncoder``
 - ``MultipartFormEncoder``
 - ``MultipartFormFile``
 - ``MultipartFormJSON``

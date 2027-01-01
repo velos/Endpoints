@@ -97,7 +97,8 @@ import Yams
             Value: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/Other'}]}
             Other: {oneOf: [{type: 'null'}, {$ref: '#/components/schemas/Value'}]}
             """,
-            "Value: {type: object, properties: {next: {$ref: '#/components/schemas/Value'}}}",
+            "Value: {type: array, items: {$ref: '#/components/schemas/Value'}}",
+            "Value: {anyOf: [{type: string}, {$ref: '#/components/schemas/Value'}]}",
         ] {
             let strict = schemas(definition)
             #expect(strict.hasErrors, "Accepted: \(definition)")
@@ -172,7 +173,13 @@ import Yams
             "parameters: [{name: id, in: path, required: true, schema: {type: boolean}}]",
             "parameters: [{name: id, in: query, schema: {type: object, properties: {x: {type: string}}}}]",
             "requestBody: {required: true, content: {multipart/form-data: {schema: {type: object}}}}",
-            "requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object}}}}",
+            "requestBody: {content: {application/json: {schema: {type: object}}}}",
+            "parameters: [{name: id, in: query, style: deepObject, allowReserved: true, schema: {type: object}}]",
+            "requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: string}}}}",
+            "requestBody: {content: {application/x-www-form-urlencoded: {schema: {type: object, required: [x], properties: {x: {type: string}}}}}}",
+            "requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {x: {type: object}}}, encoding: {x: {style: form, explode: true}}}}}",
+            "requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {x: {type: array, items: {type: string}}}}, encoding: {x: {explode: false}}}}}",
+            "requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {x: {type: array, items: {type: string}}}}, encoding: {x: {style: pipeDelimited}}}}}",
             "requestBody: {required: true, content: {application/octet-stream: {schema: {type: string}}}}",
         ]
         for detail in definitions {
